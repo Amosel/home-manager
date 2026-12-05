@@ -5,44 +5,29 @@ the cass raw mirror to a per-host Backblaze B2 bucket with restic, nightly at
 01:30. Log: `~/Library/Logs/backup-agent-history.log`. The bucket name is in
 `~/.config/backup-agent-history/config`.
 
-**Verified 2026-12-05:** repository created with the restricted key; first backup
+**Verified 2026-12-05:** repository created with the restricted key; backups
 started through launchd; `check --read-data` found no errors; a restore from B2
 passed database integrity checks with counts equal to those at backup;
 `lock-test` showed locks can be removed without the delete permission;
 `agents-doctor` passed.
 
+**Done by the owner, 2026-12-05** (not independently checked): cached B2 admin
+key cleared; bucket is private and keeps all file versions; B2 download and
+storage caps raised; alert check created and its address saved.
+
+**Decided:** the restic password is kept in 1Password only, in the
+`<host>-restic` item of the `backup-ops` vault, with no offline copy. Losing
+access to that item makes the backups unreadable.
+
 ## To do
 
-- [ ] **Make the restic password recovery copy.** Without it nobody, including
-  Backblaze, can decrypt the backups. It is in the `<host>-restic` item of the
-  `backup-ops` vault. Write or print it and keep it **offline and off this Mac**,
-  somewhere that survives losing the computer (for example with your 1Password
-  Emergency Kit). Write the bucket name and host name beside it. Do not copy it
-  into a terminal, file, chat or photo.
-- [ ] **Remove the cached B2 admin key.** First-time setup left it in
-  `~/.b2_account_info`, and it can delete the backups:
-
-      nix run --inputs-from ~/.config/home-manager nixpkgs#backblaze-b2 -- account clear
-
-  Make sure it is not in shell startup files or `.env` files either.
-- [ ] **Check the bucket keeps all versions** (B2 web UI, lifecycle settings).
-  The runner key cannot delete, but it can probably hide files; old versions are
-  what would undo that.
-- [ ] **Secure the way back into Backblaze:** web login and 2FA recovery codes,
-  reachable without this Mac.
-- [ ] **Set up the alert.** Until then, failed or missing backups are silent.
-  1. At healthchecks.io create a check with period **1 day** and grace
-     **12 hours** (a run can wait hours for cass's nightly job). Make sure it
-     has an email notification, and send a test from its integrations page.
-  2. Save its ping address. This keeps it out of shell history; paste it and
-     press Return:
-
-         (umask 077; read -r url; printf '%s\n' "$url" > ~/.config/backup-agent-history/ping-url)
-
-  3. After the next `home-manager switch`, run
-     `~/bin/backup-agent-history.sh ping-test` and see the check turn green.
+- [ ] **See that an alert email reaches you.** The check accepts success pings;
+  a failure email has not been tested. Also confirm period **1 day**, grace
+  **12 hours**.
 - [ ] **Confirm the first unattended run** the morning after a 01:30: run
-  `agents-doctor`. The only runs so far were started by hand.
+  `agents-doctor`. The runs so far were started by hand.
+- [ ] **Keep a way into Backblaze** that does not depend on this Mac: web login
+  and 2FA recovery codes.
 - [ ] **Decide about raw session files.** cass's scheduled jobs set
   `CASS_RAW_MIRROR=0`: new sessions reach the database, but the raw files are not
   mirrored by those jobs.
@@ -52,7 +37,15 @@ passed database integrity checks with counts equal to those at backup;
 ## Recurring
 
 - Every few months: `~/bin/backup-agent-history.sh check --read-data` and
-  `~/bin/backup-agent-history.sh verify` (a restore test).
+  `~/bin/backup-agent-history.sh verify` (a restore test). Each downloads about
+  the whole backup.
+- **B2 caps:** when a daily cap is reached, B2 answers `403` and restic retries
+  for many minutes. A low download cap can also block a restore. Check Caps &
+  Alerts in the B2 web UI; raise the caps as the backup grows.
+- To replace the alert address (it is not secret enough to read your data, but
+  anyone holding it can send false successes):
+
+      (umask 077; read -r url; printf '%s\n' "$url" > ~/.config/backup-agent-history/ping-url)
 - Storage only grows: nothing runs `forget` or `prune`, and removed lock files
   stay as hidden versions. Watch the B2 bill. Cleanup needs an admin key and a
   deliberate decision.
