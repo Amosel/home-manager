@@ -19,7 +19,7 @@ passed database integrity checks with counts equal to those at backup;
   somewhere that survives losing the computer (for example with your 1Password
   Emergency Kit). Write the bucket name and host name beside it. Do not copy it
   into a terminal, file, chat or photo.
-- [ ] **Remove the cached B2 admin key.** `setup-admin.sh` left it in
+- [ ] **Remove the cached B2 admin key.** First-time setup left it in
   `~/.b2_account_info`, and it can delete the backups:
 
       nix run --inputs-from ~/.config/home-manager nixpkgs#backblaze-b2 -- account clear
@@ -30,13 +30,17 @@ passed database integrity checks with counts equal to those at backup;
   what would undo that.
 - [ ] **Secure the way back into Backblaze:** web login and 2FA recovery codes,
   reachable without this Mac.
-- [ ] **Turn on the notifications** (until then failures are silent):
+- [ ] **Set up the alert.** Until then, failed or missing backups are silent.
+  1. At healthchecks.io create a check with period **1 day** and grace
+     **12 hours** (a run can wait hours for cass's nightly job). Make sure it
+     has an email notification, and send a test from its integrations page.
+  2. Save its ping address. This keeps it out of shell history; paste it and
+     press Return:
 
-      home-manager switch --flake ~/.config/home-manager
-      ~/bin/backup-agent-history.sh notify-test
+         (umask 077; read -r url; printf '%s\n' "$url" > ~/.config/backup-agent-history/ping-url)
 
-  You must see the test notification. If you do not, allow notifications for
-  "Script Editor" in System Settings > Notifications, and check Focus settings.
+  3. After the next `home-manager switch`, run
+     `~/bin/backup-agent-history.sh ping-test` and see the check turn green.
 - [ ] **Confirm the first unattended run** the morning after a 01:30: run
   `agents-doctor`. The only runs so far were started by hand.
 - [ ] **Decide about raw session files.** cass's scheduled jobs set
@@ -57,14 +61,23 @@ passed database integrity checks with counts equal to those at backup;
   fallback file
   `~/Library/Application Support/com.dicklesworthstone.backup-agent-history/op-service-account-token`.
 
-## What notifies you
+## Alerts
 
-- A `backup` run that fails posts a notification immediately.
-- At 10:00, 15:00 and 20:00 a second job reads the snapshot list and notifies if
-  the newest snapshot is 36 hours old or more, if the list cannot be read, or if
-  the last backup failed.
-- Nothing can notify you while the Mac is off, or if both launchd jobs are
-  unloaded. Run `agents-doctor` if in doubt.
+A successful backup pings the address in
+`~/.config/backup-agent-history/ping-url`; a failed one pings it with `/fail`.
+The service emails you on a failure, or when no success arrives in time, which
+also covers a Mac that is off or a job that is not loaded. It receives only the
+pings, no backup data.
+
+A backup also fails, uploading nothing, if Atuin rows, cass conversations, cass
+messages or mirror manifests fall below 80% of the last successful run. After a
+deliberate clean-up run `~/bin/backup-agent-history.sh backup --accept-drop`.
+
+## Changing the scripts
+
+Run `tests/test_backup.sh` (synthetic data, no network) before switching.
+Setting up another host used `setup-admin.sh`, now removed; it is in git history
+at commit `a8a4bb7`.
 
 ## Restoring on another machine
 
