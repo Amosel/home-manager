@@ -61,6 +61,10 @@ curl -fsSL https://chatgpt.com/codex/install.sh | sh
 
 The `chatgpt-export-workspaces` wrapper is added only when its external script exists at evaluation time.
 
+`scripts/apply.sh` does the same with a pause: it runs `tests/test_*.sh`, builds,
+shows what would change, waits for you to type `yes` at the terminal, activates
+that exact build and confirms it is the active one. It does not commit or push.
+
 ## Activation and reproducibility boundaries
 
 - OpenClaw activation merges workspace and gateway settings into `~/.openclaw/openclaw.json`. Managed values win; other existing keys survive. Gateway configuration uses loopback port 18789. This does not install or start the OpenClaw gateway.
