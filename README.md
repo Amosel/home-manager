@@ -43,13 +43,14 @@ The Droplet profile converts Brewfile CLI tools to Nix packages where available;
 
 Atuin history, the cass database and the cass raw mirror are backed up nightly
 at 01:30 to Backblaze B2, encrypted with restic. `home-manager switch` installs
-`~/bin/backup-agent-history.sh`, `agents-doctor` and two launchd jobs: the
-nightly backup and a Sunday health check. A failed or missing backup, or a
-failed health check, sends an email; the restore test below is still manual.
+`~/bin/backup-agent-history.sh`, `agents-doctor` and three launchd jobs: the
+nightly backup, a Sunday health check and a restore test on the 1st of each
+month. A failed or missing backup, a failed check or a failed restore test
+sends an email.
 
 ```bash
 agents-doctor                            # health check (adds a marked Atuin entry)
-~/bin/backup-agent-history.sh verify     # restore test; downloads the whole backup
+~/bin/backup-agent-history.sh verify     # restore test now; downloads the whole backup
 tests/test_backup.sh                     # synthetic data, no network
 ```
 

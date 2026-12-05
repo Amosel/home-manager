@@ -133,6 +133,17 @@ check "with --alert it still fails" test "$(doctor --alert && echo pass || echo 
 check "and sends a failure ping" pinged_fail
 echo "$T/repo" > "$H/repo-path"
 
+before="$(pings)"
+check "a passing restore test succeeds" succeeds verify --alert
+check "and pings nothing" test "$(pings)" = "$before"
+echo "$T/no-such-repo" > "$H/repo-path"
+check "a failing restore test without --alert fails" fails verify
+check "and pings nothing" test "$(pings)" = "$before"
+check "with --alert it fails" fails verify --alert
+check "and sends a failure ping" pinged_fail
+check "no restored copy is left behind" test ! -e "$STATE/restore"
+echo "$T/repo" > "$H/repo-path"
+
 mv "$H/.config/backup-agent-history/ping-url" "$T/ping-url"
 check "backup still succeeds with no ping address" succeeds backup
 check "and warns about it" said "nothing will alert you"

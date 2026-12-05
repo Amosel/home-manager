@@ -53,6 +53,27 @@ in
     };
   };
 
+  # Monthly restore test of the latest snapshot. Downloads the whole backup.
+  # Silent when it passes.
+  launchd.agents.backup-agent-history-verify = {
+    enable = true;
+    config = {
+      ProgramArguments = [
+        "${lib.getExe pkgs.bash}"
+        "${wrapperScript}"
+        "verify"
+        "--alert"
+      ];
+      StartCalendarInterval = {
+        Day = 1;
+        Hour = 13;
+        Minute = 0;
+      };
+      StandardOutPath = logFile;
+      StandardErrorPath = logFile;
+    };
+  };
+
   home.activation.backupAgentHistoryLogs = ''
     mkdir -p "${homeDir}/Library/Logs"
   '';

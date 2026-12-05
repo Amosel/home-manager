@@ -11,6 +11,8 @@ shell history, the cass conversation database and the cass raw mirror.
   and restic password through `op run`. The B2 key cannot delete.
 - A success or `/fail` ping goes to healthchecks.io, which emails when something
   is wrong.
+- Launchd also runs `agents-doctor` on Sundays and a restore test on the 1st of
+  each month; both ping only on failure.
 - A backup uploads nothing if a key count is zero or below 80% of the last run.
 
 ## Where things are
@@ -30,8 +32,10 @@ Outside the repo: `~/.config/backup-agent-history/` (bucket name, ping address),
 - Verified against B2: full data check, restore with matching counts and lock
   removal (first snapshot, older script version); then, on the current
   scripts, a launchd backup and a doctor run with 13 pass, 0 fail.
-- Not verified: an unattended 01:30 run, delivery of an alert email, a restore
-  on another machine, `verify` with the current script against B2.
+- Alert emails for a failure and recovery were received on 2026-12-05.
+- The monthly restore test, started by hand through launchd on 2026-12-05,
+  passed against B2.
+- Not verified: an unattended 01:30 run, a restore on another machine.
 
 ## Things that matter
 - The restic password exists only in 1Password, by the owner's decision.

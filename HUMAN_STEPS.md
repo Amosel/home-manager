@@ -15,15 +15,17 @@ passed database integrity checks with counts equal to those at backup;
 key cleared; bucket is private and keeps all file versions; B2 download and
 storage caps raised; alert check created and its address saved.
 
+**Alerts tested 2026-12-05:** a failure ping and the following success ping each
+produced an email.
+
 **Decided:** the restic password is kept in 1Password only, in the
 `<host>-restic` item of the `backup-ops` vault, with no offline copy. Losing
 access to that item makes the backups unreadable.
 
 ## To do
 
-- [ ] **See that an alert email reaches you.** The check accepts success pings;
-  a failure email has not been tested. Also confirm period **1 day**, grace
-  **12 hours**.
+- [ ] **Confirm the alert check's grace time is 12 hours.** A shorter one can
+  raise false alarms when a run waits for cass's nightly job.
 - [ ] **Keep a way into Backblaze** that does not depend on this Mac: web login
   and 2FA recovery codes.
 - [ ] **Decide about raw session files.** cass's scheduled jobs set
@@ -34,12 +36,14 @@ access to that item makes the backups unreadable.
 
 ## Recurring
 
-Nothing weekly or daily: a missed or failed backup sends an email, and a health
-check runs by itself on Sundays at 12:00, emailing only if it fails.
+Nothing needs doing by hand. A missed or failed backup sends an email. A health
+check (Sundays 12:00, reads 5% of the data) and a restore test (1st of each
+month, 13:00) run by themselves and email only if they fail.
 
-- Every few months: `~/bin/backup-agent-history.sh check --read-data` and
-  `~/bin/backup-agent-history.sh verify` (a restore test). Each downloads about
-  the whole backup.
+- The restore test downloads about the whole backup and needs free disk for the
+  uncompressed copy (about 6.3 GB today). To run it now: `~/bin/backup-agent-history.sh verify`.
+  Optionally, `~/bin/backup-agent-history.sh check --read-data` reads every byte
+  (also a full download).
 - **B2 caps:** when a daily cap is reached, B2 answers `403` and restic retries
   for many minutes. A low download cap can also block a restore. Check Caps &
   Alerts in the B2 web UI; raise the caps as the backup grows.

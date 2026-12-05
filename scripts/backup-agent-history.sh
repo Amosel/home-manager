@@ -6,7 +6,8 @@
 #              fell below 80% of the last successful run; after a deliberate
 #              clean-up run `backup --accept-drop` once.
 #   init       create the restic repository; succeeds if it already exists
-#   verify     restore the latest snapshot and check databases, counts, mirror
+#   verify     restore the latest snapshot and check databases, counts, mirror;
+#              with --alert, a failure also sends a failure ping
 #   check      restic check (arguments are passed through)
 #   snapshots  list this host's snapshots as JSON
 #   lock-test  leave a stale lock on purpose and prove it can be removed
@@ -73,12 +74,12 @@ ping_monitor() { # "" for success, "/fail" for failure
 CMD="${1:-backup}"
 [ $# -eq 0 ] || shift
 
-# One staging/restoring run at a time.
+# One staging/restoring run at a time; a second one waits its turn.
 case "$CMD" in
     backup|verify)
         if [ "${BACKUP_LOCKED:-}" != 1 ]; then
             mkdir -p "$BACKUP_ROOT"
-            BACKUP_LOCKED=1 exec /usr/bin/lockf -k -t 0 "$BACKUP_ROOT/wrapper.lock" "$BASH" "$0" "$CMD" "$@"
+            BACKUP_LOCKED=1 exec /usr/bin/lockf -k -t 7200 "$BACKUP_ROOT/wrapper.lock" "$BASH" "$0" "$CMD" "$@"
         fi
         ;;
 esac
@@ -259,12 +260,26 @@ cmd_backup() {
     say "done"
 }
 
+# A passing restore test sends nothing: success pings mean "a backup was made".
+on_verify_exit() {
+    local rc=$?
+    rm -rf "$RESTORE"
+    if [ "$rc" -ne 0 ] && [ "$VERIFY_ALERT" = 1 ]; then ping_monitor /fail; fi
+}
+
 cmd_verify() {
     local expected actual max_ts
+    VERIFY_ALERT=0
+    case "$*" in
+        '') ;;
+        --alert) VERIFY_ALERT=1 ;;
+        *) die "usage: $0 verify [--alert]" ;;
+    esac
+    trap on_verify_exit EXIT
+    trap 'exit 143' HUP INT TERM
     require_tools restic op sqlite3 jq cass
     rm -rf "$RESTORE"
     mkdir -p "$RESTORE"
-    trap 'rm -rf "$RESTORE"' EXIT
     restic_run restore latest --host "$HOST_RAW" --tag "$TAG" --target "$RESTORE" --verify
 
     check_db "$RESTORE/atuin-history.db"
@@ -317,7 +332,7 @@ cmd_lock_test() {
 case "$CMD" in
     backup)    cmd_backup "$@" ;;
     init)      cmd_init ;;
-    verify)    cmd_verify ;;
+    verify)    cmd_verify "$@" ;;
     check)     restic_run check "$@" ;;
     snapshots) restic_run snapshots --host "$HOST_RAW" --tag "$TAG" --json ;;
     lock-test) cmd_lock_test ;;
