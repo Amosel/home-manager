@@ -21,7 +21,8 @@ Repo `~/.config/home-manager` (public on GitHub):
   `snapshots`, `lock-test`, `stage`, `ping-test`
 - `scripts/agents-doctor.sh`, `modules/backup-agent-history.nix`
 - `tests/test_backup.sh`: synthetic data, no network
-- `HUMAN_STEPS.md` (repo root): **canonical** open items, caps note and restore procedure
+- `HUMAN_STEPS.md` (repo root): **canonical** open items
+- `docs/agent-history-backup.md`: restore procedure, alerts, caps and maintenance
 
 Outside the repo: `~/.config/backup-agent-history/` (bucket name, ping address),
 `~/Library/Logs/backup-agent-history.log`.

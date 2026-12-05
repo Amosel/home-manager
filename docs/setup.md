@@ -49,6 +49,8 @@ To update flake inputs, run `nix flake update`, review `git diff -- flake.lock`,
 
 If activation reports an existing-file conflict, inspect that file first. `home-manager switch -b hm-backup --flake .#amoselmaliah` can preserve conflicting files under a backup suffix. Sourcing `.zshrc` alone does not apply Nix changes.
 
+`home-manager switch --rollback` returns to the previous generation.
+
 `./scripts/verify.sh` checks command availability, repository paths, and headless Neovim startup. Optional tools produce warnings; required failures produce a nonzero exit. It does not verify service health, authentication, transcription accuracy, or every installed tool.
 
 Install Codex independently using its [official installer](https://chatgpt.com/codex/install.sh):
