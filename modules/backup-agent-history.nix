@@ -17,8 +17,8 @@ in
     # 0.20.0 from its own pinned input; see flake.nix.
     nixpkgs-restic.legacyPackages.${pkgs.stdenv.hostPlatform.system}.restic
     sqlite # provides the sqlite3 binary the wrapper relies on
-    # b2 CLI is intentionally NOT pinned here: setup-admin.sh runs it
-    # ephemerally with `nix run --inputs-from`, so flake.lock pins it.
+    # b2 CLI is intentionally not installed: admin tasks run it ephemerally
+    # (see HUMAN_STEPS.md).
   ];
 
   home.file."bin/backup-agent-history.sh" = {
@@ -29,26 +29,6 @@ in
   home.file."bin/agents-doctor" = {
     source = ../scripts/agents-doctor.sh;
     executable = true;
-  };
-
-  # Notices what the backup job cannot report itself: no run at all, an old
-  # snapshot, or unreadable repository. Daytime, so the notification is seen.
-  launchd.agents.backup-agent-history-freshness = {
-    enable = true;
-    config = {
-      ProgramArguments = [
-        "${lib.getExe pkgs.bash}"
-        "${wrapperScript}"
-        "check-fresh"
-      ];
-      StartCalendarInterval = map (hour: { Hour = hour; Minute = 0; }) [
-        10
-        15
-        20
-      ];
-      StandardOutPath = logFile;
-      StandardErrorPath = logFile;
-    };
   };
 
   home.activation.backupAgentHistoryLogs = ''

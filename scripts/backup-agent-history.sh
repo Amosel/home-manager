@@ -2,18 +2,21 @@
 # Encrypted, per-host backup of coding-agent history to Backblaze B2 (restic).
 # Installed as ~/bin/backup-agent-history.sh by home-manager; run by launchd.
 #
-#   backup     (default) snapshot locally, check it, upload
+#   backup     (default) snapshot locally, check it, upload. Fails if a count
+#              fell below 80% of the last successful run; after a deliberate
+#              clean-up run `backup --accept-drop` once.
 #   init       create the restic repository; succeeds if it already exists
 #   verify     restore the latest snapshot and check databases, counts, mirror
 #   check      restic check (arguments are passed through)
 #   snapshots  list this host's snapshots as JSON
 #   lock-test  leave a stale lock on purpose and prove it can be removed
-#   stage DIR  local snapshot and checks only; no credentials, no network
-#   check-fresh  notify if the newest snapshot is too old, cannot be read, or
-#              the last backup failed (run by a second launchd job)
-#   notify-test  post a test notification
+#   stage DIR  local snapshot and checks only, into a directory that does not
+#              exist yet; no credentials, no network
+#   ping-test  send a success ping to the monitoring check
 #
-# A failed `backup` posts a macOS notification.
+# Alerts: `backup` pings the address in ~/.config/backup-agent-history/ping-url
+# on success, and that address plus /fail on failure. The monitoring service
+# raises the alert when success pings stop. Nothing else is sent.
 #
 # This script never runs forget or prune. Credentials: the service-account
 # token comes from the Keychain (or a 0600 file) and is given to `op run` only;
@@ -28,11 +31,16 @@ set -euo pipefail
 umask 077
 
 HOME_DIR="${HOME:?HOME is not set}"
-PATH="$HOME_DIR/.nix-profile/bin:$HOME_DIR/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+# System directories come before user-writable ones, so a planted program
+# cannot stand in for a system tool. cass lives only in ~/.local/bin.
+PATH="$HOME_DIR/.nix-profile/bin:/usr/bin:/bin:/opt/homebrew/bin:$HOME_DIR/.local/bin"
 export PATH
 
 BACKUP_ROOT="$HOME_DIR/Library/Application Support/com.dicklesworthstone.backup-agent-history"
 CONFIG_FILE="$HOME_DIR/.config/backup-agent-history/config"
+PING_FILE="$HOME_DIR/.config/backup-agent-history/ping-url"
+SECURITY=/usr/bin/security
+CURL=/usr/bin/curl
 ATUIN_DB="$HOME_DIR/.local/share/atuin/history.db"
 CASS_DATA="$HOME_DIR/Library/Application Support/com.coding-agent-search.coding-agent-search"
 HOST_RAW="$(hostname -s)"
@@ -40,18 +48,25 @@ TAG="agent-history"
 # Stable path, so restic can compare each run with the previous one.
 STAGE="$BACKUP_ROOT/staging/current"
 RESTORE="$BACKUP_ROOT/restore"
-FAILED_MARK="$BACKUP_ROOT/last-failure"
-MAX_AGE_HOURS=36          # same tolerance as agents-doctor
-RETRY_SECONDS=60
+BASELINE="$BACKUP_ROOT/last-counts.json"
+MIN_PERCENT=80            # of the last successful run's counts
 
 say() { printf 'backup: %s\n' "$*"; }
 die() { printf 'backup: error: %s\n' "$*" >&2; exit 1; }
 
-notify() { # title message (fixed text only; never put tool output here)
-    say "notification: $1 - $2"
-    /usr/bin/osascript -e 'on run argv' \
-        -e 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Basso"' \
-        -e 'end run' "$1" "$2" || printf 'backup: error: could not post the notification\n' >&2
+# Tell the monitoring check. The address is passed on stdin, not as an argument,
+# and a failed ping never changes the result of the backup.
+ping_monitor() { # "" for success, "/fail" for failure
+    local url=""
+    [ ! -r "$PING_FILE" ] || IFS= read -r url < "$PING_FILE" || true
+    if [ -z "$url" ]; then
+        say "warning: no $PING_FILE, so nothing will alert you"
+    elif [[ ! "$url" =~ ^https://[A-Za-z0-9._/-]+$ ]]; then
+        say "warning: $PING_FILE does not hold a plain https address; no ping sent"
+    elif ! printf 'url = "%s%s"\n' "${url%/}" "$1" |
+        "$CURL" --silent --fail --max-time 10 --retry 3 --output /dev/null --config -; then
+        say "warning: the monitoring ping could not be sent"
+    fi
 }
 
 CMD="${1:-backup}"
@@ -72,11 +87,10 @@ esac
 # Run a command with the restic credentials in its environment.
 with_creds() {
     local token token_file="$BACKUP_ROOT/op-service-account-token" env_file rc=0
-    [ -r "$CONFIG_FILE" ] || die "$CONFIG_FILE missing - run setup-admin.sh first"
-    # shellcheck disable=SC1090
-    . "$CONFIG_FILE"
-    [ -n "${BUCKET:-}" ] || die "BUCKET not set in $CONFIG_FILE"
-    if ! token="$(security find-generic-password -a backup-runner -s backup-agent-history-op -w 2>/dev/null)" || [ -z "$token" ]; then
+    [ -r "$CONFIG_FILE" ] || die "$CONFIG_FILE missing (see HUMAN_STEPS.md)"
+    BUCKET="$(sed -n 's/^BUCKET=//p' "$CONFIG_FILE" | head -n 1)"
+    [[ "$BUCKET" =~ ^[a-z0-9-]{6,63}$ ]] || die "no valid BUCKET= line in $CONFIG_FILE"
+    if ! token="$("$SECURITY" find-generic-password -a backup-runner -s backup-agent-history-op -w 2>/dev/null)" || [ -z "$token" ]; then
         [ -r "$token_file" ] || die "no service-account token in Keychain or $token_file (see HUMAN_STEPS.md)"
         token="$(cat "$token_file")"
     fi
@@ -88,7 +102,7 @@ B2_ACCOUNT_KEY=op://backup-ops/${HOST_RAW}-b2/application_key
 RESTIC_PASSWORD=op://backup-ops/${HOST_RAW}-restic/password
 REFS
     OP_SERVICE_ACCOUNT_TOKEN="$token" RESTIC_REPOSITORY="b2:$BUCKET" \
-        op run --env-file "$env_file" -- env -u OP_SERVICE_ACCOUNT_TOKEN "$@" || rc=$?
+        op run --env-file "$env_file" -- /usr/bin/env -u OP_SERVICE_ACCOUNT_TOKEN "$@" || rc=$?
     rm -f "$env_file"
     return "$rc"
 }
@@ -135,15 +149,16 @@ check_mirror() { # raw-mirror/v1 directory
                  END { printf "%d %d", n, bad }'
     )"
     [ "${result#* }" = 0 ] || die "raw mirror: ${result#* } of ${result% *} manifests have a missing or wrong-sized blob"
-    say "raw mirror ok: ${result% *} manifests, all blobs present"
+    MIRROR_COUNT="${result% *}"
+    say "raw mirror ok: $MIRROR_COUNT manifests, all blobs present"
 }
 
 # ---- local snapshot ----------------------------------------------------------
 
-stage() { # directory (replaced)
+stage() { # directory that does not exist yet
     local dir="$1" cass_staged cass_live
     require_tools sqlite3 jq cass
-    rm -rf "$dir"
+    [ ! -e "$dir" ] || die "$dir already exists; stage needs a new directory"
     mkdir -p "$dir/cass"
 
     say "waiting for cass locks, then cloning"
@@ -177,11 +192,34 @@ stage() { # directory (replaced)
     rm -f "$dir/cass-live-stats.json"
 
     jq -n --argjson atuin "$(atuin_counts "$dir/atuin-history.db")" --argjson cass "$cass_staged" \
-        '{atuin: $atuin, cass: $cass}' > "$dir/counts.json"
+        --argjson mirror "$MIRROR_COUNT" \
+        '{atuin: $atuin, cass: $cass, mirror_manifests: $mirror}' > "$dir/counts.json"
     say "counts: $(jq -c . "$dir/counts.json")"
 }
 
 # ---- commands ----------------------------------------------------------------
+
+# Names the counts that are zero, or well below the last successful run.
+shrunk() { # counts.json
+    local previous='{}'
+    [ ! -r "$BASELINE" ] || previous="$(cat "$BASELINE")"
+    jq -r --argjson previous "$previous" --argjson min "$MIN_PERCENT" '
+        def metrics: {
+            "atuin history": .atuin.history,
+            "cass conversations": .cass.conversations,
+            "cass messages": .cass.messages,
+            "mirror manifests": .mirror_manifests };
+        ($previous | metrics) as $old | metrics | to_entries
+        | map(select((.value // 0) == 0 or .value * 100 < ($old[.key] // 0) * $min)
+              | "\(.key): \($old[.key] // "none") -> \(.value)")
+        | join(", ")' "$1"
+}
+
+on_backup_exit() {
+    local rc=$?
+    rm -rf "$STAGE"
+    if [ "$rc" -eq 0 ]; then ping_monitor ""; else ping_monitor /fail; fi
+}
 
 cmd_init() {
     local rc=0
@@ -194,67 +232,30 @@ cmd_init() {
     esac
 }
 
-on_backup_exit() {
-    local rc=$?
-    rm -rf "$STAGE"
-    if [ "$rc" -eq 0 ]; then
-        rm -f "$FAILED_MARK"
-    else
-        mkdir -p "$BACKUP_ROOT" && date > "$FAILED_MARK"
-        notify "Agent history backup FAILED" "Exit $rc. See ~/Library/Logs/backup-agent-history.log"
-    fi
-}
-
 cmd_backup() {
+    local accept_drop=0 drops counts
     trap on_backup_exit EXIT
     trap 'exit 143' HUP INT TERM
+    case "$*" in
+        '') ;;
+        --accept-drop) accept_drop=1 ;;
+        *) die "usage: $0 backup [--accept-drop]" ;;
+    esac
     require_tools restic op
+    rm -rf "$STAGE"   # left over only if an earlier run was killed
     stage "$STAGE"
+    drops="$(shrunk "$STAGE/counts.json")"
+    if [ -n "$drops" ]; then
+        [ "$accept_drop" = 1 ] || die "counts dropped, nothing uploaded: $drops (if intended: $0 backup --accept-drop)"
+        say "accepting dropped counts: $drops"
+    fi
+    counts="$(cat "$STAGE/counts.json")"
     restic_run unlock   # removes stale locks only
     say "uploading"
     (cd "$STAGE" && restic_run backup . --host "$HOST_RAW" --tag "$TAG" --ignore-inode) ||
         die "restic backup failed (exit $?)"
+    printf '%s\n' "$counts" > "$BASELINE"
     say "done"
-}
-
-# Exit 0: fresh. 1: stale or last backup failed. 2: could not tell.
-cmd_check_fresh() {
-    local list="" age attempt rc=0
-    for attempt in 1 2 3; do
-        # The network may not be up yet just after the Mac wakes.
-        if list="$(restic_run snapshots --no-lock --host "$HOST_RAW" --tag "$TAG" --json)"; then
-            break
-        fi
-        list=""
-        [ "$attempt" = 3 ] || sleep "$RETRY_SECONDS"
-    done
-    # Age in whole hours of the newest snapshot; "none" if there is no snapshot.
-    # restic prints nanoseconds, which older Pythons cannot parse.
-    if [ -n "$list" ] && age="$(printf '%s' "$list" | /usr/bin/python3 -I -c '
-import json, re, sys
-from datetime import datetime, timezone
-times = [datetime.fromisoformat(re.sub(r"\.\d+", "", s["time"]).replace("Z", "+00:00"))
-         for s in json.load(sys.stdin) or []]
-print(int((datetime.now(timezone.utc) - max(times)).total_seconds() // 3600) if times else "none")
-')"; then
-        if [ "$age" = none ]; then
-            notify "Agent history backup is STALE" "The repository has no snapshot."
-            rc=1
-        elif [ "$age" -ge "$MAX_AGE_HOURS" ]; then
-            notify "Agent history backup is STALE" "Newest snapshot is $age hours old (limit $MAX_AGE_HOURS)."
-            rc=1
-        else
-            say "newest snapshot is $age hours old"
-        fi
-    else
-        notify "Agent history backup UNCHECKED" "Could not read the snapshot list. Run agents-doctor."
-        rc=2
-    fi
-    if [ -e "$FAILED_MARK" ]; then
-        notify "Agent history backup FAILED" "The last backup run did not succeed. Run agents-doctor."
-        [ "$rc" -ne 0 ] || rc=1
-    fi
-    return "$rc"
 }
 
 cmd_verify() {
@@ -270,7 +271,10 @@ cmd_verify() {
     check_mirror "$RESTORE/raw-mirror/v1"
     expected="$(jq -cS . "$RESTORE/counts.json")"
     actual="$(jq -cnS --argjson atuin "$(atuin_counts "$RESTORE/atuin-history.db")" \
-        --argjson cass "$(cass_counts "$RESTORE/cass/agent_search.db")" '{atuin: $atuin, cass: $cass}')"
+        --argjson cass "$(cass_counts "$RESTORE/cass/agent_search.db")" \
+        --argjson mirror "$MIRROR_COUNT" --argjson expected "$expected" \
+        '{atuin: $atuin, cass: $cass}
+         + if $expected | has("mirror_manifests") then {mirror_manifests: $mirror} else {} end')"
     say "recorded at backup: $expected"
     say "restored:           $actual"
     [ "$expected" = "$actual" ] || die "restored counts differ from the counts recorded at backup"
@@ -296,7 +300,7 @@ cmd_lock_test() {
         for _ in $(seq 60); do [ "$(locks)" = 0 ] || break; sleep 2; done
         held=$(locks)
         kill -9 "$pid"
-        pkill -P $$ sleep || true
+        /usr/bin/pkill -P $$ sleep || true
         echo "lock-test: locks left by the killed backup: $held"
         [ "$held" != 0 ]
         restic unlock
@@ -310,14 +314,13 @@ cmd_lock_test() {
 }
 
 case "$CMD" in
-    backup)    cmd_backup ;;
+    backup)    cmd_backup "$@" ;;
     init)      cmd_init ;;
     verify)    cmd_verify ;;
     check)     restic_run check "$@" ;;
     snapshots) restic_run snapshots --host "$HOST_RAW" --tag "$TAG" --json ;;
     lock-test) cmd_lock_test ;;
-    check-fresh) cmd_check_fresh ;;
-    notify-test) notify "Agent history backup" "Test notification: you will see failures like this." ;;
+    ping-test) ping_monitor "" ;;
     stage)     [ $# -eq 1 ] || die "usage: $0 stage DIR"; stage "$1" ;;
     *)         die "unknown command '$CMD'" ;;
 esac

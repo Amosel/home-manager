@@ -32,7 +32,7 @@ CASS_DATA="$HOME_DIR/Library/Application Support/com.coding-agent-search.coding-
 CASS_DB="$CASS_DATA/agent_search.db"
 CASS_RAW_MIRROR="$CASS_DATA/raw-mirror"
 
-PATH="$HOME_DIR/.nix-profile/bin:$HOME_DIR/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+PATH="$HOME_DIR/.nix-profile/bin:/usr/bin:/bin:/opt/homebrew/bin:$HOME_DIR/.local/bin"
 export PATH
 
 
@@ -46,9 +46,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-# shellcheck disable=SC1090
-[ -r "$CONFIG_FILE" ] && . "$CONFIG_FILE" || true
-BUCKET="${BUCKET:-}"
+BUCKET=""
+[ ! -r "$CONFIG_FILE" ] || BUCKET="$(sed -n 's/^BUCKET=//p' "$CONFIG_FILE" | head -n 1)"
 
 PASS=0; FAIL=0; WARN=0; NOTE=0
 ok()   { PASS=$((PASS+1)); printf '  \033[32mPASS\033[0m  %s\n' "$*"; }
@@ -93,6 +92,12 @@ if launchctl list org.nix-community.home.backup-agent-history >/dev/null 2>&1; t
     ok "launchd job loaded (org.nix-community.home.backup-agent-history)"
 else
     fail "launchd job NOT loaded in launchctl list"
+fi
+
+if [ -s "$HOME_DIR/.config/backup-agent-history/ping-url" ]; then
+    ok "alert address configured"
+else
+    fail "no ping-url file: nothing will alert you if backups stop (see HUMAN_STEPS.md)"
 fi
 
 # ---- 3. data files -----------------------------------------------------------
