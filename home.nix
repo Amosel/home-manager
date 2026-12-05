@@ -7,6 +7,7 @@
     ./modules/ai.nix
     ./modules/mlx.nix
     ./modules/whisper.nix
+    ./modules/backup-agent-history.nix
   ];
 
   home.username = "amoselmaliah";
