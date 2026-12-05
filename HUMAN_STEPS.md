@@ -24,8 +24,6 @@ access to that item makes the backups unreadable.
 
 ## To do
 
-- [ ] **Confirm the alert check's grace time is 12 hours.** A shorter one can
-  raise false alarms when a run waits for cass's nightly job.
 - [ ] **Keep a way into Backblaze** that does not depend on this Mac: web login
   and 2FA recovery codes.
 - [ ] **Decide about raw session files.** cass's scheduled jobs set
