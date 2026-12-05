@@ -9,14 +9,19 @@ Workstation configuration for macOS on Apple Silicon (`aarch64-darwin`). The mac
 | File | Responsibility |
 | --- | --- |
 | `home.nix` | Module composition, username, home directory, Home Manager state version |
-| `flake.nix` / `flake.lock` | Apple Silicon profile and locked Nixpkgs, Home Manager, Hermes inputs |
+| `flake.nix` / `flake.lock` | Apple Silicon profile and locked Nixpkgs, Home Manager, Hermes inputs, plus a separate Nixpkgs commit used only for restic |
 | `droplet/flake.nix` / `droplet/flake.lock` | Separately locked Linux profile inputs |
 | `droplet/home.nix` | Linux CLI, Bash, Git, and editor profile for the Droplet's root/admin and codex accounts |
 | `modules/packages.nix` | CLI packages, pinned search/xurl releases, `scan-secrets` |
 | `modules/shell.nix` | Zsh/Bash, PATH, aliases, terminal tools, environment variables |
 | `modules/git.nix` | Git identity, Delta, Kaleidoscope commands, GitHub CLI |
 | `modules/editor.nix` | Neovim plugins, LSP, completion, formatting, linting |
-| `modules/ai.nix` | Whisper, OpenClaw activation, and the `local-llm` command |
+| `modules/ai.nix` | OpenClaw activation, `skill-audit`, the `local-llm` command, and a copy of the Whisper definitions |
+| `modules/whisper.nix` | Whisper model and `whisper-*` commands (currently duplicated in `ai.nix`) |
+| `modules/mlx.nix` | The `mlx-codex` command |
+| `modules/backup-agent-history.nix` | restic, the backup scripts and their nightly launchd job |
+| `scripts/backup-agent-history.sh` / `scripts/agents-doctor.sh` | Agent-history backup and its health check |
+| `tests/` | Backup and local-model adapter tests |
 | `config/local-llm/` / `scripts/local-llm` | Unpinned, explicitly executed Ollama/MLX setup and model roles |
 | `Brewfile` | macOS Homebrew bundle; Linux-compatible CLI equivalents are mapped into `droplet/home.nix` |
 | `bootstrap.sh` | Machine bootstrap and activation |
@@ -33,6 +38,24 @@ home-manager switch -b hm-backup --flake ~/.config/home-manager/droplet#codex@co
 The profiles target `codex` at `/home/codex` and `root` at `/root`; account creation and sudo privileges are managed separately. The `hm-backup` suffix preserves existing dotfiles that collide with managed files, provided the backup destination does not already exist.
 
 The Droplet profile converts Brewfile CLI tools to Nix packages where available; `mactex-no-gui` maps to `texliveSmall`. Homebrew taps and GUI apps remain macOS-only. Other exclusions: `cocoapods` and `cargo-lipo` are Darwin-specific; `ruby-build`, `container-use`, `diskdiet-mcp`, and several Cargo entries have no package in the locked Nixpkgs (`beaker`, `cargo-run-script`, `cbindgen`, `cosmwasm-check`, `genson-rs`, `imessage-exporter`, `ralph-cli`, `uniffi_bindgen`). Cargo supplies `cargo tree` directly. PostgreSQL is installed as software only; Home Manager does not enable its system service. `1password-cli`, `ngrok`, and `trunk-io` are the only allowed unfree packages.
+
+## Agent-history backup
+
+Atuin history, the cass database and the cass raw mirror are backed up nightly
+at 01:30 to Backblaze B2, encrypted with restic. `home-manager switch` installs
+`~/bin/backup-agent-history.sh`, `~/bin/agents-doctor` and the launchd job.
+
+```bash
+~/bin/agents-doctor                      # health check (adds a marked Atuin entry)
+~/bin/backup-agent-history.sh verify     # restore test; downloads the whole backup
+tests/test_backup.sh                     # synthetic data, no network
+```
+
+The repo does not create what the job needs to run: the B2 bucket and key, the
+1Password items, the service-account token in the Keychain, and the files in
+`~/.config/backup-agent-history/`. Open items, B2 caps and the restore procedure
+are in [HUMAN_STEPS.md](HUMAN_STEPS.md); design, risks and rules are in the
+[handoff](docs/agent-history-backup-handoff.md).
 
 ## Included tooling
 
@@ -90,7 +113,7 @@ home-manager switch --flake .#amoselmaliah
 ./scripts/verify.sh
 ```
 
-To update flake inputs, run `nix flake update`, review `git diff -- flake.lock`, then build and apply as above. This updates all inputs; it does not update separately versioned release derivations or Homebrew packages.
+To update flake inputs, run `nix flake update`, review `git diff -- flake.lock`, then build and apply as above. This updates the inputs that follow a branch. It does not move the restic input, which is pinned to a commit in `flake.nix`, or update separately versioned release derivations or Homebrew packages.
 
 If activation reports an existing-file conflict, inspect that file first. `home-manager switch -b hm-backup --flake .#amoselmaliah` can preserve conflicting files under a backup suffix. Sourcing `.zshrc` alone does not apply Nix changes.
 
