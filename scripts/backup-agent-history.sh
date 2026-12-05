@@ -9,6 +9,11 @@
 #   snapshots  list this host's snapshots as JSON
 #   lock-test  leave a stale lock on purpose and prove it can be removed
 #   stage DIR  local snapshot and checks only; no credentials, no network
+#   check-fresh  notify if the newest snapshot is too old, cannot be read, or
+#              the last backup failed (run by a second launchd job)
+#   notify-test  post a test notification
+#
+# A failed `backup` posts a macOS notification.
 #
 # This script never runs forget or prune. Credentials: the service-account
 # token comes from the Keychain (or a 0600 file) and is given to `op run` only;
@@ -35,9 +40,19 @@ TAG="agent-history"
 # Stable path, so restic can compare each run with the previous one.
 STAGE="$BACKUP_ROOT/staging/current"
 RESTORE="$BACKUP_ROOT/restore"
+FAILED_MARK="$BACKUP_ROOT/last-failure"
+MAX_AGE_HOURS=36          # same tolerance as agents-doctor
+RETRY_SECONDS=60
 
 say() { printf 'backup: %s\n' "$*"; }
 die() { printf 'backup: error: %s\n' "$*" >&2; exit 1; }
+
+notify() { # title message (fixed text only; never put tool output here)
+    say "notification: $1 - $2"
+    /usr/bin/osascript -e 'on run argv' \
+        -e 'display notification (item 2 of argv) with title (item 1 of argv) sound name "Basso"' \
+        -e 'end run' "$1" "$2" || printf 'backup: error: could not post the notification\n' >&2
+}
 
 CMD="${1:-backup}"
 [ $# -eq 0 ] || shift
@@ -179,15 +194,67 @@ cmd_init() {
     esac
 }
 
+on_backup_exit() {
+    local rc=$?
+    rm -rf "$STAGE"
+    if [ "$rc" -eq 0 ]; then
+        rm -f "$FAILED_MARK"
+    else
+        mkdir -p "$BACKUP_ROOT" && date > "$FAILED_MARK"
+        notify "Agent history backup FAILED" "Exit $rc. See ~/Library/Logs/backup-agent-history.log"
+    fi
+}
+
 cmd_backup() {
+    trap on_backup_exit EXIT
+    trap 'exit 143' HUP INT TERM
     require_tools restic op
-    trap 'rm -rf "$STAGE"' EXIT
     stage "$STAGE"
     restic_run unlock   # removes stale locks only
     say "uploading"
     (cd "$STAGE" && restic_run backup . --host "$HOST_RAW" --tag "$TAG" --ignore-inode) ||
         die "restic backup failed (exit $?)"
     say "done"
+}
+
+# Exit 0: fresh. 1: stale or last backup failed. 2: could not tell.
+cmd_check_fresh() {
+    local list="" age attempt rc=0
+    for attempt in 1 2 3; do
+        # The network may not be up yet just after the Mac wakes.
+        if list="$(restic_run snapshots --no-lock --host "$HOST_RAW" --tag "$TAG" --json)"; then
+            break
+        fi
+        list=""
+        [ "$attempt" = 3 ] || sleep "$RETRY_SECONDS"
+    done
+    # Age in whole hours of the newest snapshot; "none" if there is no snapshot.
+    # restic prints nanoseconds, which older Pythons cannot parse.
+    if [ -n "$list" ] && age="$(printf '%s' "$list" | /usr/bin/python3 -I -c '
+import json, re, sys
+from datetime import datetime, timezone
+times = [datetime.fromisoformat(re.sub(r"\.\d+", "", s["time"]).replace("Z", "+00:00"))
+         for s in json.load(sys.stdin) or []]
+print(int((datetime.now(timezone.utc) - max(times)).total_seconds() // 3600) if times else "none")
+')"; then
+        if [ "$age" = none ]; then
+            notify "Agent history backup is STALE" "The repository has no snapshot."
+            rc=1
+        elif [ "$age" -ge "$MAX_AGE_HOURS" ]; then
+            notify "Agent history backup is STALE" "Newest snapshot is $age hours old (limit $MAX_AGE_HOURS)."
+            rc=1
+        else
+            say "newest snapshot is $age hours old"
+        fi
+    else
+        notify "Agent history backup UNCHECKED" "Could not read the snapshot list. Run agents-doctor."
+        rc=2
+    fi
+    if [ -e "$FAILED_MARK" ]; then
+        notify "Agent history backup FAILED" "The last backup run did not succeed. Run agents-doctor."
+        [ "$rc" -ne 0 ] || rc=1
+    fi
+    return "$rc"
 }
 
 cmd_verify() {
@@ -249,6 +316,8 @@ case "$CMD" in
     check)     restic_run check "$@" ;;
     snapshots) restic_run snapshots --host "$HOST_RAW" --tag "$TAG" --json ;;
     lock-test) cmd_lock_test ;;
+    check-fresh) cmd_check_fresh ;;
+    notify-test) notify "Agent history backup" "Test notification: you will see failures like this." ;;
     stage)     [ $# -eq 1 ] || die "usage: $0 stage DIR"; stage "$1" ;;
     *)         die "unknown command '$CMD'" ;;
 esac

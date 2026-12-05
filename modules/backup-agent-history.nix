@@ -31,6 +31,26 @@ in
     executable = true;
   };
 
+  # Notices what the backup job cannot report itself: no run at all, an old
+  # snapshot, or unreadable repository. Daytime, so the notification is seen.
+  launchd.agents.backup-agent-history-freshness = {
+    enable = true;
+    config = {
+      ProgramArguments = [
+        "${lib.getExe pkgs.bash}"
+        "${wrapperScript}"
+        "check-fresh"
+      ];
+      StartCalendarInterval = map (hour: { Hour = hour; Minute = 0; }) [
+        10
+        15
+        20
+      ];
+      StandardOutPath = logFile;
+      StandardErrorPath = logFile;
+    };
+  };
+
   home.activation.backupAgentHistoryLogs = ''
     mkdir -p "${homeDir}/Library/Logs"
   '';
