@@ -26,7 +26,8 @@ script() { # path, body
     chmod +x "$1"
 }
 # op run --env-file FILE -- CMD...: point restic at the local repository.
-script "$BIN/op" 'while [ "$1" != -- ]; do shift; done; shift
+script "$BIN/op" '[ "$1" = run ] || { echo stub-op; exit 0; }
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
 export RESTIC_REPOSITORY="$(cat "$HOME/repo-path")" RESTIC_PASSWORD=test RESTIC_CACHE_DIR="$HOME/cache"
 exec "$@"'
 cat > "$H/.local/bin/cass" <<'CASS_STUB'
@@ -47,7 +48,8 @@ done
 grep -qx 'SECURITY=/usr/bin/security' "$SRC" && grep -qx 'CURL=/usr/bin/curl' "$SRC" ||
     { echo "test: expected SECURITY= and CURL= lines not found" >&2; exit 2; }
 sed -e "s|^SECURITY=/usr/bin/security\$|SECURITY=$T/security|" -e "s|^CURL=/usr/bin/curl\$|CURL=$T/curl|" \
-    "$SRC" > "$T/wrapper.sh"
+    "$SRC" > "$T/backup-agent-history.sh"
+cp "$(dirname "$SRC")/agents-doctor.sh" "$T/agents-doctor"
 
 # ---- synthetic data ----------------------------------------------------------
 sqlite3 "$H/.local/share/atuin/history.db" "CREATE TABLE history(id INTEGER PRIMARY KEY, timestamp INTEGER);
@@ -65,7 +67,9 @@ echo "$T/repo" > "$H/repo-path"
 
 # ---- helpers -----------------------------------------------------------------
 FAILED=0
-run() { env -i HOME="$H" PATH=/usr/bin:/bin TMPDIR="$T" /bin/bash "$T/wrapper.sh" "$@" > "$T/out" 2>&1; }
+run() { env -i HOME="$H" PATH=/usr/bin:/bin TMPDIR="$T" /bin/bash "$T/backup-agent-history.sh" "$@" > "$T/out" 2>&1; }
+doctor() { env -i HOME="$H" PATH=/usr/bin:/bin TMPDIR="$T" /bin/bash "$T/agents-doctor" --no-canary "$@" > "$T/out" 2>&1; }
+pings() { wc -l < "$H/pings" | tr -d ' '; }
 check() { # description, command...
     local what="$1"; shift
     if "$@"; then
@@ -119,6 +123,15 @@ check "stage refuses an existing directory" fails stage "$T/precious"
 check "because it exists" said "already exists"
 check "and leaves it alone" test -f "$T/precious/file"
 check "stage works with a new directory" succeeds stage "$T/new-stage"
+
+# The doctor fails here (no atuin, unreachable repository).
+echo "$T/no-such-repo" > "$H/repo-path"
+before="$(pings)"
+check "the doctor fails on a broken setup" test "$(doctor && echo pass || echo fail)" = fail
+check "without --alert it pings nothing" test "$(pings)" = "$before"
+check "with --alert it still fails" test "$(doctor --alert && echo pass || echo fail)" = fail
+check "and sends a failure ping" pinged_fail
+echo "$T/repo" > "$H/repo-path"
 
 mv "$H/.config/backup-agent-history/ping-url" "$T/ping-url"
 check "backup still succeeds with no ping address" succeeds backup

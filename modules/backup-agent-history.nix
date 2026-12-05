@@ -17,6 +17,8 @@ in
     # 0.20.0 from its own pinned input; see flake.nix.
     nixpkgs-restic.legacyPackages.${pkgs.stdenv.hostPlatform.system}.restic
     sqlite # provides the sqlite3 binary the wrapper relies on
+    # `agents-doctor` on PATH; it must run from ~/bin, next to the wrapper.
+    (writeShellScriptBin "agents-doctor" ''exec "$HOME/bin/agents-doctor" "$@"'')
     # b2 CLI is intentionally not installed: admin tasks run it ephemerally
     # (see HUMAN_STEPS.md).
   ];
@@ -29,6 +31,26 @@ in
   home.file."bin/agents-doctor" = {
     source = ../scripts/agents-doctor.sh;
     executable = true;
+  };
+
+  # Weekly health check, so nobody has to remember one. Silent when healthy.
+  launchd.agents.agents-doctor = {
+    enable = true;
+    config = {
+      ProgramArguments = [
+        "${lib.getExe pkgs.bash}"
+        "${homeDir}/bin/agents-doctor"
+        "--no-canary"
+        "--alert"
+      ];
+      StartCalendarInterval = {
+        Weekday = 0; # Sunday
+        Hour = 12;
+        Minute = 0;
+      };
+      StandardOutPath = logFile;
+      StandardErrorPath = logFile;
+    };
   };
 
   home.activation.backupAgentHistoryLogs = ''

@@ -24,8 +24,6 @@ access to that item makes the backups unreadable.
 - [ ] **See that an alert email reaches you.** The check accepts success pings;
   a failure email has not been tested. Also confirm period **1 day**, grace
   **12 hours**.
-- [ ] **Confirm the first unattended run** the morning after a 01:30: run
-  `agents-doctor`. The runs so far were started by hand.
 - [ ] **Keep a way into Backblaze** that does not depend on this Mac: web login
   and 2FA recovery codes.
 - [ ] **Decide about raw session files.** cass's scheduled jobs set
@@ -35,6 +33,9 @@ access to that item makes the backups unreadable.
   public; no secrets are committed.
 
 ## Recurring
+
+Nothing weekly or daily: a missed or failed backup sends an email, and a health
+check runs by itself on Sundays at 12:00, emailing only if it fails.
 
 - Every few months: `~/bin/backup-agent-history.sh check --read-data` and
   `~/bin/backup-agent-history.sh verify` (a restore test). Each downloads about

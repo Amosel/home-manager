@@ -19,7 +19,7 @@ Workstation configuration for macOS on Apple Silicon (`aarch64-darwin`). The mac
 | `modules/ai.nix` | OpenClaw activation, `skill-audit`, the `local-llm` command, and a copy of the Whisper definitions |
 | `modules/whisper.nix` | Whisper model and `whisper-*` commands (currently duplicated in `ai.nix`) |
 | `modules/mlx.nix` | The `mlx-codex` command |
-| `modules/backup-agent-history.nix` | restic, the backup scripts and their nightly launchd job |
+| `modules/backup-agent-history.nix` | restic, the backup scripts and their launchd jobs |
 | `scripts/backup-agent-history.sh` / `scripts/agents-doctor.sh` | Agent-history backup and its health check |
 | `tests/` | Backup and local-model adapter tests |
 | `config/local-llm/` / `scripts/local-llm` | Unpinned, explicitly executed Ollama/MLX setup and model roles |
@@ -43,10 +43,12 @@ The Droplet profile converts Brewfile CLI tools to Nix packages where available;
 
 Atuin history, the cass database and the cass raw mirror are backed up nightly
 at 01:30 to Backblaze B2, encrypted with restic. `home-manager switch` installs
-`~/bin/backup-agent-history.sh`, `~/bin/agents-doctor` and the launchd job.
+`~/bin/backup-agent-history.sh`, `agents-doctor` and two launchd jobs: the
+nightly backup and a Sunday health check. A failed or missing backup, or a
+failed health check, sends an email; the restore test below is still manual.
 
 ```bash
-~/bin/agents-doctor                      # health check (adds a marked Atuin entry)
+agents-doctor                            # health check (adds a marked Atuin entry)
 ~/bin/backup-agent-history.sh verify     # restore test; downloads the whole backup
 tests/test_backup.sh                     # synthetic data, no network
 ```

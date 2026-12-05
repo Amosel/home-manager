@@ -13,6 +13,7 @@
 #   stage DIR  local snapshot and checks only, into a directory that does not
 #              exist yet; no credentials, no network
 #   ping-test  send a success ping to the monitoring check
+#   ping-fail  send a failure ping (used by `agents-doctor --alert`)
 #
 # Alerts: `backup` pings the address in ~/.config/backup-agent-history/ping-url
 # on success, and that address plus /fail on failure. The monitoring service
@@ -321,6 +322,7 @@ case "$CMD" in
     snapshots) restic_run snapshots --host "$HOST_RAW" --tag "$TAG" --json ;;
     lock-test) cmd_lock_test ;;
     ping-test) ping_monitor "" ;;
+    ping-fail) ping_monitor /fail ;;
     stage)     [ $# -eq 1 ] || die "usage: $0 stage DIR"; stage "$1" ;;
     *)         die "unknown command '$CMD'" ;;
 esac

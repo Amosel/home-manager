@@ -18,6 +18,9 @@
 # Usage:
 #   agents-doctor            run all checks (canary enabled)
 #   agents-doctor --no-canary  skip the synthetic canary session
+#   agents-doctor --alert      send a failure ping if a critical check fails; a
+#                              passing run sends nothing, so that success pings
+#                              keep meaning "a backup was made"
 #
 # Exit code: 0 if all critical checks pass, 1 otherwise.
 # ============================================================================
@@ -37,10 +40,12 @@ export PATH
 
 
 SKIP_CANARY=0
+ALERT=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --no-canary) SKIP_CANARY=1 ;;
-        -h|--help)   echo "usage: agents-doctor [--no-canary]"; exit 0 ;;
+        --alert)     ALERT=1 ;;
+        -h|--help)   echo "usage: agents-doctor [--no-canary] [--alert]"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -221,6 +226,7 @@ printf '  pass: %d  fail: %d  warn: %d  info: %d\n' "$PASS" "$FAIL" "$WARN" "$NO
 
 if [ "$FAIL" -gt 0 ]; then
     echo "agents-doctor: FAIL ($FAIL checks failed)"
+    [ "$ALERT" = 0 ] || "$BASH" "$WRAPPER" ping-fail
     exit 1
 fi
 echo "agents-doctor: OK"

@@ -53,6 +53,6 @@ Outside the repo: `~/.config/backup-agent-history/` (bucket name, ping address),
 - Commit or push only when asked; no AI attribution in commits.
 
 ## Next action
-The morning after a 01:30 run, run `agents-doctor`. Expected: all pass, with a
-snapshot from that night, and `backup: done` in the log for that run. Then work
-through `HUMAN_STEPS.md`.
+No routine action: failures arrive by email. When next working on this, run
+`agents-doctor` and check the log for unattended runs, then work through
+`HUMAN_STEPS.md`.
