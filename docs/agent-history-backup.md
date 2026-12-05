@@ -92,6 +92,14 @@ Run `tests/test_backup.sh` (synthetic data, no network) before switching.
 Setting up another host used `setup-admin.sh`, now removed; it is in git history
 at commit `a8a4bb7`.
 
+## Accepted limitation: raw session files
+
+cass's scheduled jobs set `CASS_RAW_MIRROR=0`, so they index new sessions into
+the database but do not copy the raw session files into the mirror. The mirror
+only grows from other cass runs. Accepted by the owner on 2026-12-05: the
+database, which is backed up, still receives those sessions (after cass's
+redaction), but their original files may not be in the backup.
+
 ## Status on 2026-12-05
 
 **Verified 2026-12-05:** repository created with the restricted key; backups
@@ -103,6 +111,9 @@ passed database integrity checks with counts equal to those at backup;
 **Done by the owner, 2026-12-05** (not independently checked): cached B2 admin
 key cleared; bucket is private and keeps all file versions; B2 download and
 storage caps raised; alert check created and its address saved.
+
+**Backblaze sign-in, 2026-12-05** (owner, not independently checked): two-factor
+sign-in enabled with a 1Password passkey.
 
 **Alerts tested 2026-12-05:** a failure ping and the following success ping each
 produced an email.
