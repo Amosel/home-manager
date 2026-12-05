@@ -65,6 +65,10 @@ The `chatgpt-export-workspaces` wrapper is added only when its external script e
 shows what would change, waits for you to type `yes` at the terminal, activates
 that exact build and confirms it is the active one. It does not commit or push.
 
+Status, 2026-12-05: its `yes` prompt and switch step have only been tested with a
+fake `nix`, never on a real change. Nothing needs doing now; treat its first
+real use as the test, and remove this note once it has worked.
+
 ## Activation and reproducibility boundaries
 
 - OpenClaw activation merges workspace and gateway settings into `~/.openclaw/openclaw.json`. Managed values win; other existing keys survive. Gateway configuration uses loopback port 18789. This does not install or start the OpenClaw gateway.
