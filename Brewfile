@@ -64,6 +64,7 @@ cask "incoai/tap/splash-app", trusted: true
 cask "syntax-highlight"
 cask "trunk-io"
 cask "vlc"
+cask "yubico-authenticator"
 go "github.com/amoselmaliah/diskdiet/cmd/diskdiet-mcp"
 go "github.com/DisplaceTech/tss-ceremony"
 cargo "beaker"
