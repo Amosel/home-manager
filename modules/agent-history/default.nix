@@ -20,58 +20,17 @@ in
     # `agents-doctor` on PATH; it must run from ~/bin, next to the wrapper.
     (writeShellScriptBin "agents-doctor" ''exec "$HOME/bin/agents-doctor" "$@"'')
     # b2 CLI is intentionally not installed: admin tasks run it ephemerally
-    # (see docs/agent-history-backup.md).
+    # (see README.md here).
   ];
 
   home.file."bin/backup-agent-history.sh" = {
-    source = ../scripts/backup-agent-history.sh;
+    source = ./backup.sh;
     executable = true;
   };
 
   home.file."bin/agents-doctor" = {
-    source = ../scripts/agents-doctor.sh;
+    source = ./doctor.sh;
     executable = true;
-  };
-
-  # Weekly health check, so nobody has to remember one. Silent when healthy.
-  launchd.agents.agents-doctor = {
-    enable = true;
-    config = {
-      ProgramArguments = [
-        "${lib.getExe pkgs.bash}"
-        "${homeDir}/bin/agents-doctor"
-        "--no-canary"
-        "--alert"
-      ];
-      StartCalendarInterval = {
-        Weekday = 0; # Sunday
-        Hour = 12;
-        Minute = 0;
-      };
-      StandardOutPath = logFile;
-      StandardErrorPath = logFile;
-    };
-  };
-
-  # Monthly restore test of the latest snapshot. Downloads the whole backup.
-  # Silent when it passes.
-  launchd.agents.backup-agent-history-verify = {
-    enable = true;
-    config = {
-      ProgramArguments = [
-        "${lib.getExe pkgs.bash}"
-        "${wrapperScript}"
-        "verify"
-        "--alert"
-      ];
-      StartCalendarInterval = {
-        Day = 1;
-        Hour = 13;
-        Minute = 0;
-      };
-      StandardOutPath = logFile;
-      StandardErrorPath = logFile;
-    };
   };
 
   home.activation.backupAgentHistoryLogs = ''
@@ -84,12 +43,13 @@ in
       ProgramArguments = [
         "${lib.getExe pkgs.bash}"
         "${wrapperScript}"
+        "scheduled"
       ];
-      # Before the cass nightly job (03:00). Overlap with any cass job is
-      # handled by the wrapper taking cass's locks, not by this time.
+      # Hourly, so that it runs while the Mac is in use; the wrapper decides
+      # when a backup, health check or restore test is due. Overlap with any
+      # cass job is handled by the wrapper taking cass's locks, not by timing.
       StartCalendarInterval = {
-        Hour = 1;
-        Minute = 30;
+        Minute = 0;
       };
       StandardOutPath = logFile;
       StandardErrorPath = logFile;

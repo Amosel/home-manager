@@ -1,26 +1,45 @@
 # Agent-history backup
 
-Atuin history, the cass database and the cass raw mirror are backed up nightly
-at 01:30 to a per-host Backblaze B2 bucket, encrypted with restic. `home-manager switch` installs
-`~/bin/backup-agent-history.sh`, `agents-doctor` and three launchd jobs: the
-nightly backup, a Sunday health check and a restore test on the 1st of each
-month. A failed or missing backup, a failed check or a failed restore test
+| File | Contents |
+| --- | --- |
+| `default.nix` | restic, the installed commands and the launchd job |
+| `backup.sh` | installed as `~/bin/backup-agent-history.sh` |
+| `doctor.sh` | installed as `~/bin/agents-doctor` |
+| `test.sh` | tests both scripts with synthetic data |
+
+Atuin history, the cass database and the cass raw mirror are backed up about
+daily to a per-host Backblaze B2 bucket, encrypted with restic. `home-manager switch` installs
+`~/bin/backup-agent-history.sh`, `agents-doctor` and one launchd job. It runs
+every hour and backs up once a day, from 10:00, when the Mac is awake and online.
+After a backup it also runs a health check (weekly) and a restore test (every 30
+days). A failed or missing backup, a failed check or a failed restore test
 sends an email.
 
 ```bash
 agents-doctor                            # health check (adds a marked Atuin entry)
 ~/bin/backup-agent-history.sh verify     # restore test now; downloads the whole backup
-tests/test_backup.sh                     # synthetic data, no network
+modules/agent-history/test.sh            # synthetic data, no network
 ```
 
 Log: `~/Library/Logs/backup-agent-history.log`. The bucket name is in
-`~/.config/backup-agent-history/config`.
+`~/.config/backup-agent-history/config`, which holds two lines: `BUCKET=` and
+`HOST=`. `HOST` is the fixed name used for the 1Password items (`<HOST>-b2`,
+`<HOST>-restic`) and the snapshots. The system hostname is not used because it
+changes with the network.
 
 The repo does not create what the job needs to run: the B2 bucket and key, the
 1Password items, the service-account token in the Keychain, and the files in
 `~/.config/backup-agent-history/`. Your open items are in
-[HUMAN_STEPS.md](../HUMAN_STEPS.md); design, risks and rules are in the
-[handoff](agent-history-backup-handoff.md).
+[HUMAN_STEPS.md](../../HUMAN_STEPS.md).
+
+## How it works
+
+- restic to Backblaze B2, one bucket per host. The B2 key cannot delete.
+- cass data is cloned while holding cass's own locks; SQLite only opens the clone.
+- A 1Password service account (token in the macOS Keychain) supplies the B2 key
+  and restic password through `op run`.
+- restic must be 0.20.0 or newer, pinned by its own flake input. Older versions
+  cannot log in with this key.
 
 ## Restoring on another machine
 
@@ -51,7 +70,7 @@ the agents' own session folders.
 A successful backup pings the address in
 `~/.config/backup-agent-history/ping-url`; a failed one pings it with `/fail`.
 The service emails you on a failure, or when no success arrives in time, which
-also covers a Mac that is off or a job that is not loaded. It receives only the
+also covers a Mac that is off or asleep, or a job that is not loaded. It receives only the
 pings, no backup data.
 
 A backup also fails, uploading nothing, if Atuin rows, cass conversations, cass
@@ -60,9 +79,10 @@ deliberate clean-up run `~/bin/backup-agent-history.sh backup --accept-drop`.
 
 ## Maintenance
 
-Nothing needs doing by hand. A missed or failed backup sends an email. A health
-check (Sundays 12:00, reads 5% of the data) and a restore test (1st of each
-month, 13:00) run by themselves and email only if they fail.
+Nothing needs doing by hand. A missed or failed backup sends an email. The health
+check (weekly, reads 5% of the data) and the restore test (every 30 days) follow
+a successful backup and email only if they fail; a failed one is tried again after
+the next day's backup.
 
 - The restore test downloads about the whole backup and needs free disk for the
   uncompressed copy (about 6.3 GB today). To run it now: `~/bin/backup-agent-history.sh verify`.
@@ -88,7 +108,7 @@ month, 13:00) run by themselves and email only if they fail.
 
 ## Changing the scripts
 
-Run `tests/test_backup.sh` (synthetic data, no network) before switching.
+Run `modules/agent-history/test.sh` (synthetic data, no network) before switching.
 Setting up another host used `setup-admin.sh`, now removed; it is in git history
 at commit `a8a4bb7`.
 
@@ -121,3 +141,26 @@ produced an email.
 **Decided:** the restic password is kept in 1Password only, in the
 `<host>-restic` item of the `backup-ops` vault, with no offline copy. Losing
 access to that item makes the backups unreadable.
+
+## Risks
+
+- The restic password exists only in 1Password, by the owner's decision.
+- Recovery from a hidden file relies on the bucket keeping all versions (owner
+  confirmed; not independently checked).
+- Other programs running as this user can probably read the Keychain token.
+- The backup depends on cass's internal lock files; recheck after cass upgrades.
+- B2 daily caps return `403`, and the scripts set no time limit on restic.
+
+## Rules the owner set
+
+- Show a diff and get approval before `home-manager switch`.
+- Never run `forget` or `prune`, delete or change buckets or keys, widen the key,
+  touch the Keychain item, or run `op signin`.
+- No secrets in logs, arguments, the Nix store or chat.
+- Commit or push only when asked; no AI attribution in commits.
+
+## History
+
+From 2026-12-06 to 12-10 the 01:30 job failed: the Mac was asleep without a
+network, and the secret item names followed a changing hostname. Not yet
+verified: an unattended hourly run, a restore on another machine.

@@ -1,12 +1,12 @@
 #!/bin/bash
-# End-to-end test of scripts/backup-agent-history.sh with synthetic data, a
+# End-to-end test of backup.sh with synthetic data, a
 # local restic repository and stand-ins for op, cass, security and curl.
 # Nothing real is read: HOME is a temporary directory and no network is used.
 #
-# Needs restic, sqlite3 and jq on PATH. Usage: tests/test_backup.sh
+# Needs restic, sqlite3 and jq on PATH. Usage: modules/agent-history/test.sh
 set -euo pipefail
 
-SRC="$(cd "$(dirname "$0")/.." && pwd)/scripts/backup-agent-history.sh"
+SRC="$(cd "$(dirname "$0")" && pwd)/backup.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/backup-test-XXXXXXXX")"
 trap 'rm -rf "$T"' EXIT
 H="$T/home"
@@ -38,7 +38,8 @@ sqlite3 "$db" "SELECT json_object('conversations', (SELECT count(*) FROM convers
 CASS_STUB
 chmod +x "$H/.local/bin/cass"
 script "$T/security" 'echo test-token'
-script "$T/curl" 'echo "ARGS $*" >> "$HOME/pings"; cat >> "$HOME/pings"'
+script "$T/curl" 'case " $* " in *" --head "*) [ ! -e "$HOME/offline" ]; exit ;; esac
+echo "ARGS $*" >> "$HOME/pings"; cat >> "$HOME/pings"'
 # Planted programs in the user-writable directory must never be picked up.
 for tool in sed awk tail; do
     script "$H/.local/bin/$tool" 'touch "$HOME/planted-was-run"; exit 1'
@@ -49,7 +50,7 @@ grep -qx 'SECURITY=/usr/bin/security' "$SRC" && grep -qx 'CURL=/usr/bin/curl' "$
     { echo "test: expected SECURITY= and CURL= lines not found" >&2; exit 2; }
 sed -e "s|^SECURITY=/usr/bin/security\$|SECURITY=$T/security|" -e "s|^CURL=/usr/bin/curl\$|CURL=$T/curl|" \
     "$SRC" > "$T/backup-agent-history.sh"
-cp "$(dirname "$SRC")/agents-doctor.sh" "$T/agents-doctor"
+cp "$(dirname "$SRC")/doctor.sh" "$T/agents-doctor"
 
 # ---- synthetic data ----------------------------------------------------------
 sqlite3 "$H/.local/share/atuin/history.db" "CREATE TABLE history(id INTEGER PRIMARY KEY, timestamp INTEGER);
@@ -61,7 +62,7 @@ sqlite3 "$CASS/agent_search.db" "CREATE TABLE agents(id INTEGER PRIMARY KEY, slu
     INSERT INTO messages VALUES (1),(2),(3);"
 printf 'blob' > "$CASS/raw-mirror/v1/blobs/a"
 printf '{"blob_relative_path":"blobs/a","blob_size_bytes":4}\n' > "$CASS/raw-mirror/v1/manifests/a.json"
-printf 'BUCKET=test-bucket\ntouch "$HOME/config-was-executed"\n' > "$H/.config/backup-agent-history/config"
+printf 'BUCKET=test-bucket\nHOST=test-host\ntouch "$HOME/config-was-executed"\n' > "$H/.config/backup-agent-history/config"
 printf 'https://example.invalid/ping/abc\n' > "$H/.config/backup-agent-history/ping-url"
 echo "$T/repo" > "$H/repo-path"
 
@@ -143,6 +144,53 @@ check "with --alert it fails" fails verify --alert
 check "and sends a failure ping" pinged_fail
 check "no restored copy is left behind" test ! -e "$STATE/restore"
 echo "$T/repo" > "$H/repo-path"
+
+# Stand-in doctor, to see when `scheduled` runs it.
+script "$T/agents-doctor" 'echo "$*" >> "$HOME/doctor-runs"; [ ! -e "$HOME/doctor-broken" ]'
+doctor_runs() { cat "$H/doctor-runs" 2>/dev/null | wc -l | tr -d ' '; }
+before="$(snapshots)"
+check "a scheduled run soon after a success succeeds" succeeds scheduled
+check "and does nothing" test "$(snapshots)" = "$before"
+touch -t 202001010000 "$STATE/last-counts.json"
+touch "$H/offline"
+pings_before="$(pings)"
+check "a stale scheduled run without network exits quietly" succeeds scheduled
+check "uploading nothing" test "$(snapshots)" = "$before"
+check "and pinging nothing" test "$(pings)" = "$pings_before"
+rm "$H/offline"
+check "a stale scheduled run with network succeeds" succeeds scheduled
+check "and makes a snapshot" test "$(snapshots)" = "$((before + 1))"
+check "it ran the health check with alerts" grep -qx -- '--no-canary --alert' "$H/doctor-runs"
+check "and the restore test" said "verify passed"
+check "and recorded both" test -f "$STATE/last-health-check" -a -f "$STATE/last-restore-test"
+
+day="$(date +%Y%m%d)"
+[ "$((10#$(date +%H)))" -ge 10 ] || day="$(date -v-1d +%Y%m%d)"
+before="$(snapshots)"
+touch -t "${day}1001" "$STATE/last-counts.json"
+check "a backup after the last 10:00 is not repeated" succeeds scheduled
+check "so nothing is uploaded" test "$(snapshots)" = "$before"
+touch -t "${day}0959" "$STATE/last-counts.json"
+check "a backup from before the last 10:00 is due" succeeds scheduled
+check "so one is uploaded" test "$(snapshots)" = "$((before + 1))"
+check "the health check is not repeated within a week" test "$(doctor_runs)" = 1
+check "nor the restore test within 30 days" test "$(grep -c 'verify passed' "$T/out")" = 0
+
+touch "$H/doctor-broken"
+rm "$STATE/last-health-check"
+touch -t 202001010000 "$STATE/last-counts.json"
+check "a failing health check does not fail the backup" succeeds scheduled
+check "and is not recorded as done" test ! -e "$STATE/last-health-check"
+rm "$H/doctor-broken"
+before="$(snapshots)"
+check "under the configured host" test "$(RESTIC_PASSWORD="test" restic -r "$T/repo" --cache-dir "$H/cache" snapshots --tag agent-history --json | jq -r '[.[].hostname] | unique | join(",")')" = test-host
+
+config="$H/.config/backup-agent-history/config"
+cp "$config" "$T/config"
+grep -v '^HOST=' "$T/config" > "$config"
+check "backup fails without a HOST= line" fails backup
+check "and says so" said "no valid HOST="
+cp "$T/config" "$config"
 
 mv "$H/.config/backup-agent-history/ping-url" "$T/ping-url"
 check "backup still succeeds with no ping address" succeeds backup
