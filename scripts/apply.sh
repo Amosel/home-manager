@@ -32,7 +32,7 @@ links() { # generation: every managed home file and what it points to
 cd "$REPO"
 
 step test
-for t in tests/test_*.sh; do
+for t in tests/test_*.sh modules/*/test.sh; do
     [ -e "$t" ] || continue
     say "$t"
     "$t" || die "$t failed"
@@ -40,7 +40,7 @@ done
 
 step build
 # Flakes ignore untracked files, so a new module would silently be left out.
-untracked="$(git ls-files --others --exclude-standard -- '*.nix' scripts config)" || die "git failed"
+untracked="$(git ls-files --others --exclude-standard -- '*.nix' modules scripts config)" || die "git failed"
 [ -z "$untracked" ] || die "untracked files would not be part of the build (git add them): $untracked"
 new="$(nix build --no-link --print-out-paths ".#$ATTR")" || die "nix build failed"
 [ -x "$new/activate" ] || die "the build has no activate script: $new"

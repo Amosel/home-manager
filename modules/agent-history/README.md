@@ -1,5 +1,12 @@
 # Agent-history backup
 
+| File | Contents |
+| --- | --- |
+| `default.nix` | restic, the installed commands and the launchd job |
+| `backup.sh` | installed as `~/bin/backup-agent-history.sh` |
+| `doctor.sh` | installed as `~/bin/agents-doctor` |
+| `test.sh` | tests both scripts with synthetic data |
+
 Atuin history, the cass database and the cass raw mirror are backed up about
 daily to a per-host Backblaze B2 bucket, encrypted with restic. `home-manager switch` installs
 `~/bin/backup-agent-history.sh`, `agents-doctor` and one launchd job. It runs
@@ -11,7 +18,7 @@ sends an email.
 ```bash
 agents-doctor                            # health check (adds a marked Atuin entry)
 ~/bin/backup-agent-history.sh verify     # restore test now; downloads the whole backup
-tests/test_backup.sh                     # synthetic data, no network
+modules/agent-history/test.sh            # synthetic data, no network
 ```
 
 Log: `~/Library/Logs/backup-agent-history.log`. The bucket name is in
@@ -23,8 +30,16 @@ changes with the network.
 The repo does not create what the job needs to run: the B2 bucket and key, the
 1Password items, the service-account token in the Keychain, and the files in
 `~/.config/backup-agent-history/`. Your open items are in
-[HUMAN_STEPS.md](../HUMAN_STEPS.md); design, risks and rules are in the
-[handoff](agent-history-backup-handoff.md).
+[HUMAN_STEPS.md](../../HUMAN_STEPS.md).
+
+## How it works
+
+- restic to Backblaze B2, one bucket per host. The B2 key cannot delete.
+- cass data is cloned while holding cass's own locks; SQLite only opens the clone.
+- A 1Password service account (token in the macOS Keychain) supplies the B2 key
+  and restic password through `op run`.
+- restic must be 0.20.0 or newer, pinned by its own flake input. Older versions
+  cannot log in with this key.
 
 ## Restoring on another machine
 
@@ -93,7 +108,7 @@ the next day's backup.
 
 ## Changing the scripts
 
-Run `tests/test_backup.sh` (synthetic data, no network) before switching.
+Run `modules/agent-history/test.sh` (synthetic data, no network) before switching.
 Setting up another host used `setup-admin.sh`, now removed; it is in git history
 at commit `a8a4bb7`.
 
@@ -126,3 +141,26 @@ produced an email.
 **Decided:** the restic password is kept in 1Password only, in the
 `<host>-restic` item of the `backup-ops` vault, with no offline copy. Losing
 access to that item makes the backups unreadable.
+
+## Risks
+
+- The restic password exists only in 1Password, by the owner's decision.
+- Recovery from a hidden file relies on the bucket keeping all versions (owner
+  confirmed; not independently checked).
+- Other programs running as this user can probably read the Keychain token.
+- The backup depends on cass's internal lock files; recheck after cass upgrades.
+- B2 daily caps return `403`, and the scripts set no time limit on restic.
+
+## Rules the owner set
+
+- Show a diff and get approval before `home-manager switch`.
+- Never run `forget` or `prune`, delete or change buckets or keys, widen the key,
+  touch the Keychain item, or run `op signin`.
+- No secrets in logs, arguments, the Nix store or chat.
+- Commit or push only when asked; no AI attribution in commits.
+
+## History
+
+From 2026-12-06 to 12-10 the 01:30 job failed: the Mac was asleep without a
+network, and the secret item names followed a changing hostname. Not yet
+verified: an unattended hourly run, a restore on another machine.

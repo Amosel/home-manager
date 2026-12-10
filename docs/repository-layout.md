@@ -13,9 +13,8 @@
 | `modules/ai.nix` | OpenClaw activation, `skill-audit`, the `local-llm` command, and a copy of the Whisper definitions |
 | `modules/whisper.nix` | Whisper model and `whisper-*` commands (currently duplicated in `ai.nix`) |
 | `modules/mlx.nix` | The `mlx-codex` command |
-| `modules/backup-agent-history.nix` | restic, the backup scripts and their launchd jobs |
-| `scripts/backup-agent-history.sh` / `scripts/agents-doctor.sh` | Agent-history backup and its health check |
-| `tests/` | Backup and local-model adapter tests |
+| [`modules/agent-history/`](../modules/agent-history/README.md) | Agent-history backup: module, scripts, tests and docs |
+| `tests/` | `apply.sh` and local-model adapter tests |
 | `config/local-llm/` / `scripts/local-llm` | Unpinned, explicitly executed Ollama/MLX setup and model roles |
 | `Brewfile` | macOS Homebrew bundle; Linux-compatible CLI equivalents are mapped into `droplet/home.nix` |
 | `bootstrap.sh` | Machine bootstrap and activation |

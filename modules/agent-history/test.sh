@@ -1,12 +1,12 @@
 #!/bin/bash
-# End-to-end test of scripts/backup-agent-history.sh with synthetic data, a
+# End-to-end test of backup.sh with synthetic data, a
 # local restic repository and stand-ins for op, cass, security and curl.
 # Nothing real is read: HOME is a temporary directory and no network is used.
 #
-# Needs restic, sqlite3 and jq on PATH. Usage: tests/test_backup.sh
+# Needs restic, sqlite3 and jq on PATH. Usage: modules/agent-history/test.sh
 set -euo pipefail
 
-SRC="$(cd "$(dirname "$0")/.." && pwd)/scripts/backup-agent-history.sh"
+SRC="$(cd "$(dirname "$0")" && pwd)/backup.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/backup-test-XXXXXXXX")"
 trap 'rm -rf "$T"' EXIT
 H="$T/home"
@@ -50,7 +50,7 @@ grep -qx 'SECURITY=/usr/bin/security' "$SRC" && grep -qx 'CURL=/usr/bin/curl' "$
     { echo "test: expected SECURITY= and CURL= lines not found" >&2; exit 2; }
 sed -e "s|^SECURITY=/usr/bin/security\$|SECURITY=$T/security|" -e "s|^CURL=/usr/bin/curl\$|CURL=$T/curl|" \
     "$SRC" > "$T/backup-agent-history.sh"
-cp "$(dirname "$SRC")/agents-doctor.sh" "$T/agents-doctor"
+cp "$(dirname "$SRC")/doctor.sh" "$T/agents-doctor"
 
 # ---- synthetic data ----------------------------------------------------------
 sqlite3 "$H/.local/share/atuin/history.db" "CREATE TABLE history(id INTEGER PRIMARY KEY, timestamp INTEGER);

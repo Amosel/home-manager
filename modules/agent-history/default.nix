@@ -20,16 +20,16 @@ in
     # `agents-doctor` on PATH; it must run from ~/bin, next to the wrapper.
     (writeShellScriptBin "agents-doctor" ''exec "$HOME/bin/agents-doctor" "$@"'')
     # b2 CLI is intentionally not installed: admin tasks run it ephemerally
-    # (see docs/agent-history-backup.md).
+    # (see README.md here).
   ];
 
   home.file."bin/backup-agent-history.sh" = {
-    source = ../scripts/backup-agent-history.sh;
+    source = ./backup.sh;
     executable = true;
   };
 
   home.file."bin/agents-doctor" = {
-    source = ../scripts/agents-doctor.sh;
+    source = ./doctor.sh;
     executable = true;
   };
 

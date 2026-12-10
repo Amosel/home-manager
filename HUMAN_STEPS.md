@@ -3,4 +3,4 @@
 No open items. Nothing needs doing regularly; failures arrive by email.
 
 Everything else, including restoring, the service-account token, the alert
-address and B2 caps: [docs/agent-history-backup.md](docs/agent-history-backup.md).
+address and B2 caps: [modules/agent-history/README.md](modules/agent-history/README.md).
