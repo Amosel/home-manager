@@ -5,15 +5,15 @@ Daily, encrypted, restorable backup of this Mac's coding-agent history: Atuin
 shell history, the cass conversation database and the cass raw mirror.
 
 ## How it works
-- restic to Backblaze B2, one bucket per host, run by launchd hourly; it backs up when
-  the last success is over 20 hours old and the network is up.
+- restic to Backblaze B2, one bucket per host, run by launchd hourly; it backs up
+  once a day from 10:00, when the network is up.
 - cass data is cloned while holding cass's own locks; SQLite only opens the clone.
 - A 1Password service account (token in the macOS Keychain) supplies the B2 key
   and restic password through `op run`. The B2 key cannot delete.
 - A success or `/fail` ping goes to healthchecks.io, which emails when something
   is wrong.
-- Launchd also runs `agents-doctor` on Sundays and a restore test on the 1st of
-  each month; both ping only on failure.
+- After a backup the same job runs `agents-doctor` weekly and a restore test
+  every 30 days; both ping only on failure.
 - A backup uploads nothing if a key count is zero or below 80% of the last run.
 
 ## Where things are

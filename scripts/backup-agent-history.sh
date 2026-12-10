@@ -5,8 +5,9 @@
 #   backup     (default) snapshot locally, check it, upload. Fails if a count
 #              fell below 80% of the last successful run; after a deliberate
 #              clean-up run `backup --accept-drop` once.
-#   scheduled  what launchd runs every hour: `backup`, but only if the last one
-#              is over 20 hours old and the network is up; otherwise silent
+#   scheduled  what launchd runs every hour: `backup`, once a day from 10:00,
+#              when the network is up; otherwise silent. After a backup it also
+#              runs `agents-doctor` (weekly) and `verify` (every 30 days)
 #   init       create the restic repository; succeeds if it already exists
 #   verify     restore the latest snapshot and check databases, counts, mirror;
 #              with --alert, a failure also sends a failure ping
@@ -57,7 +58,7 @@ STAGE="$BACKUP_ROOT/staging/current"
 RESTORE="$BACKUP_ROOT/restore"
 BASELINE="$BACKUP_ROOT/last-counts.json"
 MIN_PERCENT=80            # of the last successful run's counts
-MIN_AGE_HOURS=20          # `scheduled` waits this long after a success
+RUN_HOUR=10               # `scheduled` backs up once a day from this hour
 
 say() { printf 'backup: %s\n' "$*"; }
 die() { printf 'backup: error: %s\n' "$*" >&2; exit 1; }
@@ -240,14 +241,32 @@ on_backup_exit() {
     if [ "$rc" -eq 0 ]; then ping_monitor ""; else ping_monitor /fail; fi
 }
 
-# A sleeping Mac wakes for a few seconds without a network, so a fixed time
-# of day is not enough. Skipping is silent: the monitoring check raises the
-# alert if success pings stay away.
+# A job after the daily backup, when its last success is old enough. A failure
+# sends its own alert and leaves no stamp, so it is tried again the next day.
+run_if_due() { # name, days, command...
+    local stamp="$BACKUP_ROOT/last-$1" days="$2"
+    shift 2
+    [ -z "$(find "$stamp" -mmin "-$((days * 1440 - 60))" 2>/dev/null)" ] || return 0
+    if "$@"; then touch "$stamp"; fi
+}
+
+# A sleeping Mac wakes for a few seconds without a network, so one fixed time
+# is not enough. Skipping is silent: the monitoring check raises the alert if
+# success pings stay away.
 cmd_scheduled() {
+    local day since="$BACKUP_ROOT/due-since" here
     [ $# -eq 0 ] || die "usage: $0 scheduled"
-    [ -z "$(find "$BASELINE" -mmin "-$((MIN_AGE_HOURS * 60))" 2>/dev/null)" ] || return 0
+    # A backup is due if none succeeded since the most recent RUN_HOUR.
+    day="$(date +%Y%m%d)"
+    [ "$((10#$(date +%H)))" -ge "$RUN_HOUR" ] || day="$(date -v-1d +%Y%m%d)"
+    touch -t "$day$(printf '%02d' "$RUN_HOUR")00" "$since"
+    [ -z "$(find "$BASELINE" -newer "$since" 2>/dev/null)" ] || return 0
     "$CURL" --silent --head --max-time 10 --output /dev/null https://my.1password.com || return 0
-    cmd_backup
+
+    "$BASH" "$0" backup
+    here="$(cd "$(dirname "$0")" && pwd)"
+    run_if_due health-check 7 "$BASH" "$here/agents-doctor" --no-canary --alert
+    run_if_due restore-test 30 "$BASH" "$0" verify --alert
 }
 
 cmd_init() {

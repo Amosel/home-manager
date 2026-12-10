@@ -2,11 +2,10 @@
 
 Atuin history, the cass database and the cass raw mirror are backed up about
 daily to a per-host Backblaze B2 bucket, encrypted with restic. `home-manager switch` installs
-`~/bin/backup-agent-history.sh`, `agents-doctor` and three launchd jobs: the
-backup, a Sunday health check and a restore test on the 1st of each
-month. The backup job runs every hour and does nothing until the last backup is
-20 hours old and the network is up, because a sleeping Mac cannot run at a fixed
-time. A failed or missing backup, a failed check or a failed restore test
+`~/bin/backup-agent-history.sh`, `agents-doctor` and one launchd job. It runs
+every hour and backs up once a day, from 10:00, when the Mac is awake and online.
+After a backup it also runs a health check (weekly) and a restore test (every 30
+days). A failed or missing backup, a failed check or a failed restore test
 sends an email.
 
 ```bash
@@ -65,10 +64,10 @@ deliberate clean-up run `~/bin/backup-agent-history.sh backup --accept-drop`.
 
 ## Maintenance
 
-Nothing needs doing by hand. A missed or failed backup sends an email. A health
-check (Sundays 12:00, reads 5% of the data) and a restore test (1st of each
-month, 13:00) run by themselves and email only if they fail. Unlike the backup,
-  these two still run at a fixed time and can fail if the Mac is asleep then.
+Nothing needs doing by hand. A missed or failed backup sends an email. The health
+check (weekly, reads 5% of the data) and the restore test (every 30 days) follow
+a successful backup and email only if they fail; a failed one is tried again after
+the next day's backup.
 
 - The restore test downloads about the whole backup and needs free disk for the
   uncompressed copy (about 6.3 GB today). To run it now: `~/bin/backup-agent-history.sh verify`.

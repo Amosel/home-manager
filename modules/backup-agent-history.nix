@@ -33,47 +33,6 @@ in
     executable = true;
   };
 
-  # Weekly health check, so nobody has to remember one. Silent when healthy.
-  launchd.agents.agents-doctor = {
-    enable = true;
-    config = {
-      ProgramArguments = [
-        "${lib.getExe pkgs.bash}"
-        "${homeDir}/bin/agents-doctor"
-        "--no-canary"
-        "--alert"
-      ];
-      StartCalendarInterval = {
-        Weekday = 0; # Sunday
-        Hour = 12;
-        Minute = 0;
-      };
-      StandardOutPath = logFile;
-      StandardErrorPath = logFile;
-    };
-  };
-
-  # Monthly restore test of the latest snapshot. Downloads the whole backup.
-  # Silent when it passes.
-  launchd.agents.backup-agent-history-verify = {
-    enable = true;
-    config = {
-      ProgramArguments = [
-        "${lib.getExe pkgs.bash}"
-        "${wrapperScript}"
-        "verify"
-        "--alert"
-      ];
-      StartCalendarInterval = {
-        Day = 1;
-        Hour = 13;
-        Minute = 0;
-      };
-      StandardOutPath = logFile;
-      StandardErrorPath = logFile;
-    };
-  };
-
   home.activation.backupAgentHistoryLogs = ''
     mkdir -p "${homeDir}/Library/Logs"
   '';
@@ -86,11 +45,11 @@ in
         "${wrapperScript}"
         "scheduled"
       ];
-      # Hourly, so that it runs while the Mac is in use; the wrapper does
-      # nothing until the last backup is 20 hours old. Overlap with any cass
-      # job is handled by the wrapper taking cass's locks, not by timing.
+      # Hourly, so that it runs while the Mac is in use; the wrapper decides
+      # when a backup, health check or restore test is due. Overlap with any
+      # cass job is handled by the wrapper taking cass's locks, not by timing.
       StartCalendarInterval = {
-        Minute = 30;
+        Minute = 0;
       };
       StandardOutPath = logFile;
       StandardErrorPath = logFile;
