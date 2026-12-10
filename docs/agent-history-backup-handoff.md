@@ -1,11 +1,12 @@
 # Handoff: agent-history backup (2026-12-05)
 
 ## What it is for
-Nightly, encrypted, restorable backup of this Mac's coding-agent history: Atuin
+Daily, encrypted, restorable backup of this Mac's coding-agent history: Atuin
 shell history, the cass conversation database and the cass raw mirror.
 
 ## How it works
-- restic to Backblaze B2, one bucket per host, run by launchd at 01:30.
+- restic to Backblaze B2, one bucket per host, run by launchd hourly; it backs up when
+  the last success is over 20 hours old and the network is up.
 - cass data is cloned while holding cass's own locks; SQLite only opens the clone.
 - A 1Password service account (token in the macOS Keychain) supplies the B2 key
   and restic password through `op run`. The B2 key cannot delete.
@@ -36,7 +37,10 @@ Outside the repo: `~/.config/backup-agent-history/` (bucket name, ping address),
 - Alert emails for a failure and recovery were received on 2026-12-05.
 - The monthly restore test, started by hand through launchd on 2026-12-05,
   passed against B2.
-- Not verified: an unattended 01:30 run, a restore on another machine.
+- 2026-12-06 to 12-10: the 01:30 runs failed (Mac asleep without network; the
+  hostname changed and the secret item names followed it). Replaced by the
+  hourly check and a fixed `HOST=` name.
+- Not verified: an unattended hourly run, a restore on another machine.
 
 ## Things that matter
 - The restic password exists only in 1Password, by the owner's decision.

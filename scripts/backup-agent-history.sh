@@ -5,6 +5,8 @@
 #   backup     (default) snapshot locally, check it, upload. Fails if a count
 #              fell below 80% of the last successful run; after a deliberate
 #              clean-up run `backup --accept-drop` once.
+#   scheduled  what launchd runs every hour: `backup`, but only if the last one
+#              is over 20 hours old and the network is up; otherwise silent
 #   init       create the restic repository; succeeds if it already exists
 #   verify     restore the latest snapshot and check databases, counts, mirror;
 #              with --alert, a failure also sends a failure ping
@@ -19,6 +21,10 @@
 # Alerts: `backup` pings the address in ~/.config/backup-agent-history/ping-url
 # on success, and that address plus /fail on failure. The monitoring service
 # raises the alert when success pings stop. Nothing else is sent.
+#
+# The config file holds BUCKET= and HOST=. HOST names this machine in the
+# 1Password items and the snapshots; the system hostname changes with the
+# network, so it is not used.
 #
 # This script never runs forget or prune. Credentials: the service-account
 # token comes from the Keychain (or a 0600 file) and is given to `op run` only;
@@ -45,13 +51,13 @@ SECURITY=/usr/bin/security
 CURL=/usr/bin/curl
 ATUIN_DB="$HOME_DIR/.local/share/atuin/history.db"
 CASS_DATA="$HOME_DIR/Library/Application Support/com.coding-agent-search.coding-agent-search"
-HOST_RAW="$(hostname -s)"
 TAG="agent-history"
 # Stable path, so restic can compare each run with the previous one.
 STAGE="$BACKUP_ROOT/staging/current"
 RESTORE="$BACKUP_ROOT/restore"
 BASELINE="$BACKUP_ROOT/last-counts.json"
 MIN_PERCENT=80            # of the last successful run's counts
+MIN_AGE_HOURS=20          # `scheduled` waits this long after a success
 
 say() { printf 'backup: %s\n' "$*"; }
 die() { printf 'backup: error: %s\n' "$*" >&2; exit 1; }
@@ -76,7 +82,7 @@ CMD="${1:-backup}"
 
 # One staging/restoring run at a time; a second one waits its turn.
 case "$CMD" in
-    backup|verify)
+    backup|scheduled|verify)
         if [ "${BACKUP_LOCKED:-}" != 1 ]; then
             mkdir -p "$BACKUP_ROOT"
             BACKUP_LOCKED=1 exec /usr/bin/lockf -k -t 7200 "$BACKUP_ROOT/wrapper.lock" "$BASH" "$0" "$CMD" "$@"
@@ -84,13 +90,24 @@ case "$CMD" in
         ;;
 esac
 
+# ---- config ------------------------------------------------------------------
+
+# The config file is read as data, never executed.
+setting() { sed -n "s/^$1=//p" "$CONFIG_FILE" | head -n 1; }
+
+load_host() {
+    [ -r "$CONFIG_FILE" ] || die "$CONFIG_FILE missing (see HUMAN_STEPS.md)"
+    HOST_NAME="$(setting HOST)"
+    [[ "$HOST_NAME" =~ ^[A-Za-z0-9-]{1,63}$ ]] || die "no valid HOST= line in $CONFIG_FILE"
+}
+
 # ---- credentials -------------------------------------------------------------
 
 # Run a command with the restic credentials in its environment.
 with_creds() {
     local token token_file="$BACKUP_ROOT/op-service-account-token" env_file rc=0
-    [ -r "$CONFIG_FILE" ] || die "$CONFIG_FILE missing (see HUMAN_STEPS.md)"
-    BUCKET="$(sed -n 's/^BUCKET=//p' "$CONFIG_FILE" | head -n 1)"
+    load_host
+    BUCKET="$(setting BUCKET)"
     [[ "$BUCKET" =~ ^[a-z0-9-]{6,63}$ ]] || die "no valid BUCKET= line in $CONFIG_FILE"
     if ! token="$("$SECURITY" find-generic-password -a backup-runner -s backup-agent-history-op -w 2>/dev/null)" || [ -z "$token" ]; then
         [ -r "$token_file" ] || die "no service-account token in Keychain or $token_file (see HUMAN_STEPS.md)"
@@ -99,9 +116,9 @@ with_creds() {
     env_file="$(mktemp "${TMPDIR:-/tmp}/backup-env-XXXXXXXX")"
     # op:// references only, never values.
     cat > "$env_file" <<REFS
-B2_ACCOUNT_ID=op://backup-ops/${HOST_RAW}-b2/application_key_id
-B2_ACCOUNT_KEY=op://backup-ops/${HOST_RAW}-b2/application_key
-RESTIC_PASSWORD=op://backup-ops/${HOST_RAW}-restic/password
+B2_ACCOUNT_ID=op://backup-ops/${HOST_NAME}-b2/application_key_id
+B2_ACCOUNT_KEY=op://backup-ops/${HOST_NAME}-b2/application_key
+RESTIC_PASSWORD=op://backup-ops/${HOST_NAME}-restic/password
 REFS
     OP_SERVICE_ACCOUNT_TOKEN="$token" RESTIC_REPOSITORY="b2:$BUCKET" \
         op run --env-file "$env_file" -- /usr/bin/env -u OP_SERVICE_ACCOUNT_TOKEN "$@" || rc=$?
@@ -223,6 +240,16 @@ on_backup_exit() {
     if [ "$rc" -eq 0 ]; then ping_monitor ""; else ping_monitor /fail; fi
 }
 
+# A sleeping Mac wakes for a few seconds without a network, so a fixed time
+# of day is not enough. Skipping is silent: the monitoring check raises the
+# alert if success pings stay away.
+cmd_scheduled() {
+    [ $# -eq 0 ] || die "usage: $0 scheduled"
+    [ -z "$(find "$BASELINE" -mmin "-$((MIN_AGE_HOURS * 60))" 2>/dev/null)" ] || return 0
+    "$CURL" --silent --head --max-time 10 --output /dev/null https://my.1password.com || return 0
+    cmd_backup
+}
+
 cmd_init() {
     local rc=0
     require_tools restic op
@@ -244,6 +271,7 @@ cmd_backup() {
         *) die "usage: $0 backup [--accept-drop]" ;;
     esac
     require_tools restic op
+    load_host
     rm -rf "$STAGE"   # left over only if an earlier run was killed
     stage "$STAGE"
     drops="$(shrunk "$STAGE/counts.json")"
@@ -254,7 +282,7 @@ cmd_backup() {
     counts="$(cat "$STAGE/counts.json")"
     restic_run unlock   # removes stale locks only
     say "uploading"
-    (cd "$STAGE" && restic_run backup . --host "$HOST_RAW" --tag "$TAG" --ignore-inode) ||
+    (cd "$STAGE" && restic_run backup . --host "$HOST_NAME" --tag "$TAG" --ignore-inode) ||
         die "restic backup failed (exit $?)"
     printf '%s\n' "$counts" > "$BASELINE"
     say "done"
@@ -278,9 +306,10 @@ cmd_verify() {
     trap on_verify_exit EXIT
     trap 'exit 143' HUP INT TERM
     require_tools restic op sqlite3 jq cass
+    load_host
     rm -rf "$RESTORE"
     mkdir -p "$RESTORE"
-    restic_run restore latest --host "$HOST_RAW" --tag "$TAG" --target "$RESTORE" --verify
+    restic_run restore latest --host "$HOST_NAME" --tag "$TAG" --target "$RESTORE" --verify
 
     check_db "$RESTORE/atuin-history.db"
     check_db "$RESTORE/cass/agent_search.db"
@@ -331,10 +360,11 @@ cmd_lock_test() {
 
 case "$CMD" in
     backup)    cmd_backup "$@" ;;
+    scheduled) cmd_scheduled "$@" ;;
     init)      cmd_init ;;
     verify)    cmd_verify "$@" ;;
     check)     restic_run check "$@" ;;
-    snapshots) restic_run snapshots --host "$HOST_RAW" --tag "$TAG" --json ;;
+    snapshots) load_host; restic_run snapshots --host "$HOST_NAME" --tag "$TAG" --json ;;
     lock-test) cmd_lock_test ;;
     ping-test) ping_monitor "" ;;
     ping-fail) ping_monitor /fail ;;

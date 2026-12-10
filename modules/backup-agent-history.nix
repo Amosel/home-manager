@@ -84,11 +84,12 @@ in
       ProgramArguments = [
         "${lib.getExe pkgs.bash}"
         "${wrapperScript}"
+        "scheduled"
       ];
-      # Before the cass nightly job (03:00). Overlap with any cass job is
-      # handled by the wrapper taking cass's locks, not by this time.
+      # Hourly, so that it runs while the Mac is in use; the wrapper does
+      # nothing until the last backup is 20 hours old. Overlap with any cass
+      # job is handled by the wrapper taking cass's locks, not by timing.
       StartCalendarInterval = {
-        Hour = 1;
         Minute = 30;
       };
       StandardOutPath = logFile;

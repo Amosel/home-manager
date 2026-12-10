@@ -38,7 +38,8 @@ sqlite3 "$db" "SELECT json_object('conversations', (SELECT count(*) FROM convers
 CASS_STUB
 chmod +x "$H/.local/bin/cass"
 script "$T/security" 'echo test-token'
-script "$T/curl" 'echo "ARGS $*" >> "$HOME/pings"; cat >> "$HOME/pings"'
+script "$T/curl" 'case " $* " in *" --head "*) [ ! -e "$HOME/offline" ]; exit ;; esac
+echo "ARGS $*" >> "$HOME/pings"; cat >> "$HOME/pings"'
 # Planted programs in the user-writable directory must never be picked up.
 for tool in sed awk tail; do
     script "$H/.local/bin/$tool" 'touch "$HOME/planted-was-run"; exit 1'
@@ -61,7 +62,7 @@ sqlite3 "$CASS/agent_search.db" "CREATE TABLE agents(id INTEGER PRIMARY KEY, slu
     INSERT INTO messages VALUES (1),(2),(3);"
 printf 'blob' > "$CASS/raw-mirror/v1/blobs/a"
 printf '{"blob_relative_path":"blobs/a","blob_size_bytes":4}\n' > "$CASS/raw-mirror/v1/manifests/a.json"
-printf 'BUCKET=test-bucket\ntouch "$HOME/config-was-executed"\n' > "$H/.config/backup-agent-history/config"
+printf 'BUCKET=test-bucket\nHOST=test-host\ntouch "$HOME/config-was-executed"\n' > "$H/.config/backup-agent-history/config"
 printf 'https://example.invalid/ping/abc\n' > "$H/.config/backup-agent-history/ping-url"
 echo "$T/repo" > "$H/repo-path"
 
@@ -143,6 +144,27 @@ check "with --alert it fails" fails verify --alert
 check "and sends a failure ping" pinged_fail
 check "no restored copy is left behind" test ! -e "$STATE/restore"
 echo "$T/repo" > "$H/repo-path"
+
+before="$(snapshots)"
+check "a scheduled run soon after a success succeeds" succeeds scheduled
+check "and does nothing" test "$(snapshots)" = "$before"
+touch -t 202001010000 "$STATE/last-counts.json"
+touch "$H/offline"
+pings_before="$(pings)"
+check "a stale scheduled run without network exits quietly" succeeds scheduled
+check "uploading nothing" test "$(snapshots)" = "$before"
+check "and pinging nothing" test "$(pings)" = "$pings_before"
+rm "$H/offline"
+check "a stale scheduled run with network succeeds" succeeds scheduled
+check "and makes a snapshot" test "$(snapshots)" = "$((before + 1))"
+check "under the configured host" test "$(RESTIC_PASSWORD="test" restic -r "$T/repo" --cache-dir "$H/cache" snapshots --tag agent-history --json | jq -r '[.[].hostname] | unique | join(",")')" = test-host
+
+config="$H/.config/backup-agent-history/config"
+cp "$config" "$T/config"
+grep -v '^HOST=' "$T/config" > "$config"
+check "backup fails without a HOST= line" fails backup
+check "and says so" said "no valid HOST="
+cp "$T/config" "$config"
 
 mv "$H/.config/backup-agent-history/ping-url" "$T/ping-url"
 check "backup still succeeds with no ping address" succeeds backup

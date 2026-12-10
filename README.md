@@ -20,7 +20,7 @@ New machine, updating inputs, or a failed activation: [docs/setup.md](docs/setup
 | --- | --- |
 | Which file does what | [docs/repository-layout.md](docs/repository-layout.md) |
 | Installed tools, transcription, secret scans | [docs/tooling.md](docs/tooling.md) |
-| Agent-history backup (nightly, emails on failure) | [docs/agent-history-backup.md](docs/agent-history-backup.md) |
+| Agent-history backup (daily, emails on failure) | [docs/agent-history-backup.md](docs/agent-history-backup.md) |
 | Local models | [docs/local-llm/README.md](docs/local-llm/README.md) |
 | Containers on Apple Silicon | [docs/containers.md](docs/containers.md) |
 | Global Codex hooks | [docs/codex-hooks.md](docs/codex-hooks.md) |

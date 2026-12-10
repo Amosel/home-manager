@@ -1,10 +1,12 @@
 # Agent-history backup
 
-Atuin history, the cass database and the cass raw mirror are backed up nightly
-at 01:30 to a per-host Backblaze B2 bucket, encrypted with restic. `home-manager switch` installs
+Atuin history, the cass database and the cass raw mirror are backed up about
+daily to a per-host Backblaze B2 bucket, encrypted with restic. `home-manager switch` installs
 `~/bin/backup-agent-history.sh`, `agents-doctor` and three launchd jobs: the
-nightly backup, a Sunday health check and a restore test on the 1st of each
-month. A failed or missing backup, a failed check or a failed restore test
+backup, a Sunday health check and a restore test on the 1st of each
+month. The backup job runs every hour and does nothing until the last backup is
+20 hours old and the network is up, because a sleeping Mac cannot run at a fixed
+time. A failed or missing backup, a failed check or a failed restore test
 sends an email.
 
 ```bash
@@ -14,7 +16,10 @@ tests/test_backup.sh                     # synthetic data, no network
 ```
 
 Log: `~/Library/Logs/backup-agent-history.log`. The bucket name is in
-`~/.config/backup-agent-history/config`.
+`~/.config/backup-agent-history/config`, which holds two lines: `BUCKET=` and
+`HOST=`. `HOST` is the fixed name used for the 1Password items (`<HOST>-b2`,
+`<HOST>-restic`) and the snapshots. The system hostname is not used because it
+changes with the network.
 
 The repo does not create what the job needs to run: the B2 bucket and key, the
 1Password items, the service-account token in the Keychain, and the files in
@@ -51,7 +56,7 @@ the agents' own session folders.
 A successful backup pings the address in
 `~/.config/backup-agent-history/ping-url`; a failed one pings it with `/fail`.
 The service emails you on a failure, or when no success arrives in time, which
-also covers a Mac that is off or a job that is not loaded. It receives only the
+also covers a Mac that is off or asleep, or a job that is not loaded. It receives only the
 pings, no backup data.
 
 A backup also fails, uploading nothing, if Atuin rows, cass conversations, cass
@@ -62,7 +67,8 @@ deliberate clean-up run `~/bin/backup-agent-history.sh backup --accept-drop`.
 
 Nothing needs doing by hand. A missed or failed backup sends an email. A health
 check (Sundays 12:00, reads 5% of the data) and a restore test (1st of each
-month, 13:00) run by themselves and email only if they fail.
+month, 13:00) run by themselves and email only if they fail. Unlike the backup,
+  these two still run at a fixed time and can fail if the Mac is asleep then.
 
 - The restore test downloads about the whole backup and needs free disk for the
   uncompressed copy (about 6.3 GB today). To run it now: `~/bin/backup-agent-history.sh verify`.
